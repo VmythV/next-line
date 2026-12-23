@@ -1,0 +1,122 @@
+import SwiftUI
+
+struct ProjectList: View {
+    @Bindable var workspace: Workspace
+    @FocusState private var focused: Bool
+    @AppStorage("useMetal") private var metal = false
+
+    private var projects: [Space] {
+        workspace.spaces.filter { item in
+            item.project.archived == workspace.showArchive &&
+            (workspace.projectFilter.isEmpty || item.project.name.localizedCaseInsensitiveContains(workspace.projectFilter) ||
+             item.project.path.localizedCaseInsensitiveContains(workspace.projectFilter))
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索项目", text: $workspace.projectFilter).textFieldStyle(.plain).focused($focused)
+                if !workspace.projectFilter.isEmpty {
+                    Button { workspace.projectFilter = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+            }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 30)
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+                .padding(.horizontal, 12).padding(.top, 13)
+            HStack {
+                Text(workspace.showArchive ? "已归档" : "本地项目")
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Glyph("plus", "添加项目  ⌘O") { workspace.chooseFolder() }
+            }.padding(.leading, 16).padding(.trailing, 9).padding(.top, 12).padding(.bottom, 4)
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(projects) { item in row(item) }
+                    if projects.isEmpty {
+                        Text(workspace.projectFilter.isEmpty ? "暂无已归档项目" : "没有匹配的项目")
+                            .font(.callout).foregroundStyle(.secondary).padding(.top, 20)
+                    }
+                }.padding(.horizontal, 9)
+            }
+            if !workspace.showArchive {
+                Button { workspace.chooseFolder() } label: {
+                    Label("添加项目", systemImage: "folder.badge.plus")
+                        .frame(maxWidth: .infinity, alignment: .leading).frame(height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.horizontal, 17).padding(.bottom, 6)
+            }
+            Divider().padding(.horizontal, 12)
+            HStack(spacing: 10) {
+                Button {
+                    workspace.showArchive.toggle()
+                    workspace.projectFilter = ""
+                } label: {
+                    Label(workspace.showArchive ? "返回项目" : "已归档项目",
+                          systemImage: workspace.showArchive ? "arrow.left" : "archivebox")
+                }.buttonStyle(.plain).font(.system(size: 12))
+                Spacer()
+                Menu {
+                    ThemePicker(theme: $workspace.theme)
+                    Divider()
+                    Toggle("新终端启用 Metal 绘制", isOn: $metal)
+                    Divider()
+                    Button("在 Finder 显示本地数据") {
+                        if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                            NSWorkspace.shared.open(base.appendingPathComponent("Nextline"))
+                        }
+                    }
+                } label: { Image(systemName: "gearshape") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 20).help("偏好设置")
+            }.foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 44)
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.26))
+        .onChange(of: workspace.focusSearch) { focused = true }
+    }
+
+    private func row(_ item: Space) -> some View {
+        let project = item.project
+        let active = item === workspace.selected
+        let duplicate = projects.contains { $0.id != item.id && $0.project.name == project.name }
+        return Button {
+            if project.archived {
+                item.project.archived = false
+                workspace.showArchive = false
+            }
+            workspace.select(item)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: project.archived ? "arrow.uturn.backward" : project.isHome ? "house" : (active ? "folder.fill" : "folder"))
+                    .font(.system(size: 14, weight: .medium)).frame(width: 18)
+                    .foregroundStyle(active ? Color.sea : Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(project.name).font(.system(size: 13, weight: active ? .semibold : .regular))
+                    if duplicate { Text(project.directory.deletingLastPathComponent().shortPath).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 2)
+                if !item.available { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                else if item.taskCount > 0 {
+                    Text("\(item.taskCount)").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1).truncationMode(.middle).padding(.horizontal, 10).padding(.vertical, 8)
+            .background(active ? Color.sea.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(project.archived ? "恢复 \(project.name)" : project.path)
+        .contextMenu {
+            Button("在 Finder 中显示") { NSWorkspace.shared.open(project.directory) }.disabled(!item.available)
+            Button("复制路径") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(project.path, forType: .string) }
+            if !project.isHome {
+                Divider()
+                Button("重命名…") {
+                    if let name = askName("项目显示名称", initial: project.name) { item.project.name = name }
+                }
+                Button("重新定位…") { workspace.chooseFolder(moving: item) }
+                if project.archived {
+                    Button("恢复项目") { item.project.archived = false; workspace.showArchive = false }
+                } else { Button("归档项目…") { workspace.archive(item) } }
+            }
+        }
+    }
+}
