@@ -13,13 +13,15 @@ struct ImportInput: View {
             }
             Text("\(space.project.name)  /  \(source.displayTitle)").foregroundStyle(.secondary).lineLimit(1)
             Text("粘贴 Markdown 列表或包含 tasks 的 JSON 清单。").font(.callout)
-            WritingArea(text: $space.importText, focusOnOpen: true, fontSize: 13)
+            WritingArea(text: $space.importText, focusOnOpen: true, fontSize: 13, focusRequest: space.focusInspector)
                 .padding(10).background(Color.panel, in: RoundedRectangle(cornerRadius: 9))
             if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("取消") { space.cancelImport() }
                 Button(parsing ? "正在解析…" : "预览候选") { parsing = true }
+                    .help("预览候选  ⇧⌘I")
+                    .onChange(of: space.importShortcut) { if !space.importText.trimmed.isEmpty { parsing = true } }
                     .buttonStyle(.borderedProminent).disabled(parsing || space.importText.trimmed.isEmpty)
             }
         }.padding(16)
@@ -43,6 +45,7 @@ struct ImportInput: View {
 struct ReviewBatch: View {
     let space: Space
     @Binding var batch: ImportBatch
+    @FocusState private var focused: Bool
     @ViewState private var errorText = ""
     @ViewState private var showOriginal = false
     private var chosen: [Candidate] { batch.items.filter(\.selected) }
@@ -64,23 +67,29 @@ struct ReviewBatch: View {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("预览时的原文").bold()
-                                Text(batch.snapshot.displayTitle).font(.headline)
-                                Text(batch.snapshot.body)
+                                EntryDetails(entry: batch.snapshot)
                                 if let source, source.revision != batch.snapshot.revision {
                                     Text("最新原文").bold()
-                                    Text(source.displayTitle).font(.headline)
-                                    Text(source.body)
+                                    EntryDetails(entry: source)
                                 }
                             }.textSelection(.enabled).padding()
                         }.frame(width: 360, height: 280)
                     }
             }.foregroundStyle(.secondary)
-            if source?.revision != batch.snapshot.revision { Text("原文已修改，请先核对两个版本。").foregroundStyle(.orange) }
+            if source?.canSplit != true {
+                Text("导入已暂停。请先恢复已归档的来源，或重新打开已完成的任务。").foregroundStyle(.orange)
+            } else if source?.revision != batch.snapshot.revision {
+                Text("原文已修改，请核对两个版本后再确认。").foregroundStyle(.orange)
+            }
             Text(batch.snapshot.state.isIdea ? "确认后，原灵感标记为已拆解。" :
                  batch.snapshot.group == nil ? "确认后，原任务转为任务组。" : "确认后，新任务将替换组内的原任务。")
                 .font(.callout)
             HStack {
-                Button("全选") { for i in batch.items.indices { batch.items[i].selected = true } }
+                Button("全选") {
+                    for i in batch.items.indices {
+                        batch.items[i].selected = batch.items[i].problem == nil && !batch.items[i].title.trimmed.isEmpty
+                    }
+                }
                 Button("全不选") { for i in batch.items.indices { batch.items[i].selected = false } }
                 Spacer()
                 Text("已选 \(chosen.count) · 未选 \(batch.items.count - chosen.count)").foregroundStyle(.secondary)
@@ -98,7 +107,10 @@ struct ReviewBatch: View {
                                     Button("移除") { batch.items.removeAll { $0.id == item.id } }
                                 } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22)
                             }
-                            if item.title.trimmed.isEmpty { Text(item.problem ?? "标题不能为空").foregroundStyle(.red) }
+                            if let issue = item.problem {
+                                Text(issue).foregroundStyle(.red).font(.caption)
+                                Button("已核对并修正") { item.problem = nil }.controlSize(.small).disabled(item.title.trimmed.isEmpty)
+                            } else if item.title.trimmed.isEmpty { Text("标题不能为空").foregroundStyle(.red) }
                             else if let other = duplicate(item) {
                                 Button("已有同名任务，查看原任务") {
                                     if space.saveReview(close: true) { space.edit(other) }
@@ -106,11 +118,17 @@ struct ReviewBatch: View {
                             } else if batch.items.contains(where: { $0.id != item.id && $0.title.matchingTitle == item.title.matchingTitle }) {
                                 Text("同批标题重复，勾选后仍会创建。").foregroundStyle(.orange).font(.caption)
                             }
-                            TextField("任务描述", text: $item.body, axis: .vertical).lineLimit(1...4)
+                            CandidateDescription(bodyText: $item.body)
                             TextField("验收条件，每行一条", text: Binding(get: { item.acceptance.joined(separator: "\n") },
                                                                 set: { item.acceptance = $0.components(separatedBy: "\n") }),
                                       axis: .vertical).lineLimit(1...6)
                         }.textFieldStyle(.plain).padding(13).background(Color.panel, in: RoundedRectangle(cornerRadius: 9))
+                        .onChange(of: item.title) {
+                            if item.title.trimmed.isEmpty || duplicate(item) != nil ||
+                                batch.items.contains(where: { $0.id != item.id && $0.title.matchingTitle == item.title.matchingTitle }) {
+                                item.selected = false
+                            }
+                        }
                     }
                 }
             }
@@ -126,12 +144,20 @@ struct ReviewBatch: View {
                 }
                 Spacer()
                 Button("稍后处理") { space.saveReview(close: true) }
-                Button("加入 \(chosen.count) 条待办") {
-                    do { try space.importTasks(batch) }
-                    catch { errorText = error.localizedDescription }
-                }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty || chosen.contains { $0.title.trimmed.isEmpty })
+                Button("加入 \(chosen.count) 条待办", action: submit).buttonStyle(.borderedProminent)
+                    .onChange(of: space.importShortcut) { if focused { submit() } }
+                    .help("确认加入所选待办  ⇧⌘↩")
+                    .disabled(source?.canSplit != true || chosen.isEmpty || chosen.contains { $0.title.trimmed.isEmpty || $0.problem != nil })
             }.controlSize(.small)
         }.padding(14)
+            .focusable().focused($focused).focusEffectDisabled()
+            .onAppear { focused = true }
+            .onChange(of: space.focusInspector) { focused = true }
+    }
+
+    private func submit() {
+        do { try space.importTasks(batch) }
+        catch { errorText = error.localizedDescription }
     }
 
     private func duplicate(_ item: Candidate) -> Entry? {
@@ -144,5 +170,31 @@ struct ReviewBatch: View {
         guard let index = batch.items.firstIndex(where: { $0.id == item.id }),
               batch.items.indices.contains(index + offset) else { return }
         batch.items.swapAt(index, index + offset)
+    }
+}
+
+private struct CandidateDescription: View {
+    @Binding var bodyText: String
+    @ViewState private var expanded = false
+    @ViewState private var preview = false
+
+    var body: some View {
+        HStack {
+            Button {
+                expanded.toggle()
+            } label: {
+                Label(expanded ? "收起描述" : bodyText.isEmpty ? "添加 Markdown 描述" : "编辑描述",
+                      systemImage: expanded ? "chevron.up" : "square.and.pencil")
+            }
+            Spacer()
+            if expanded { Button(preview ? "编辑" : "预览") { preview.toggle() } }
+        }.font(.caption).buttonStyle(.plain).foregroundStyle(Color.sea)
+        if expanded {
+            MarkdownField(text: $bodyText, preview: preview, focusOnOpen: true, fontSize: 13)
+                .frame(height: 132).padding(6)
+                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+        } else if !bodyText.isEmpty {
+            Text(bodyText).lineLimit(3).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+        }
     }
 }

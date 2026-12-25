@@ -91,6 +91,7 @@ struct Workbench: View {
             let showLeft = !workspace.focusMode && !workspace.sidebarHidden && (w >= 1040 || workspace.inspectorHidden)
             let showRight = !workspace.focusMode && !workspace.inspectorHidden
             let inspectorWidth = min(right, max(278, w - (showLeft ? left : 0) - 420))
+            let maxDockHeight = max(185, geometry.size.height - (space.editingInspector ? 480 : 300))
             VStack(spacing: 0) {
                 topBar(showLeft, showRight)
                 Divider()
@@ -120,15 +121,15 @@ struct Workbench: View {
                                     .id(editor.entry.id)
                             }
                         }
-                        .frame(height: space.git.enlarged && !workspace.focusMode ? 0 : nil)
+                        .frame(height: space.gitCoversTerminal && !workspace.focusMode ? 0 : nil)
                         .clipped()
                         if !workspace.focusMode {
-                            if space.project.gitVisible {
+                            if space.gitShowing(geometry.size.height) && !workspace.gitFloating {
                                 if !space.git.enlarged {
-                                    Grip(horizontal: true) { bottom = max(185, min(geometry.size.height - 300, bottom - $0)) }
+                                    Grip(horizontal: true) { bottom = max(185, min(maxDockHeight, bottom - $0)) }
                                 }
                                 GitTool(space: space).id(space.id)
-                                    .frame(height: space.git.enlarged ? nil : min(bottom, geometry.size.height - 300))
+                                    .frame(height: space.git.enlarged ? nil : min(bottom, maxDockHeight))
                             }
                             GitStrip(space: space)
                         }
@@ -146,6 +147,13 @@ struct Workbench: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(Color.sea)
+        .transaction { if workspace.conservingPower { $0.disablesAnimations = true } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            workspace.conservingPower = ProcessInfo.processInfo.shouldConservePower
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            workspace.conservingPower = ProcessInfo.processInfo.shouldConservePower
+        }
     }
 
     private func topBar(_ showLeft: Bool, _ showRight: Bool) -> some View {

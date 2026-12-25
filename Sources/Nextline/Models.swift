@@ -9,9 +9,15 @@ struct Project: Codable, Identifiable, Equatable, Sendable {
     var tabs: [ShellTab]
     var activeTab: UUID?
     var page: Page = .tasks
+    var taskList: NotebookState?
+    var ideaList: NotebookState?
     var includedRepos: [String] = []
     var ignoredRepos: [String] = []
     var gitDrafts: [String: String] = [:]
+    var gitSummary: String?
+    var gitFetches: [String: FetchStamp]?
+    var gitAliases: [String: String]?
+    var gitView: GitViewState?
     var gitVisible = false
 
     enum Page: String, Codable { case tasks = "任务", ideas = "灵感" }
@@ -28,12 +34,44 @@ struct Project: Codable, Identifiable, Equatable, Sendable {
     }
 
     var directory: URL { URL(fileURLWithPath: path, isDirectory: true) }
+
+    mutating func relocate(to destination: String) {
+        let origin = path
+        func rebased(_ key: String) -> String {
+            guard key == origin || key.hasPrefix(origin + "/") || key.hasPrefix(origin + "\0") else { return key }
+            return destination + key.dropFirst(origin.count)
+        }
+        includedRepos = includedRepos.map(rebased)
+        ignoredRepos = ignoredRepos.map(rebased)
+        gitAliases = gitAliases.map { Dictionary($0.map { (rebased($0.key), $0.value) }, uniquingKeysWith: { first, _ in first }) }
+        // A draft key also contains the Git directory's device and inode. A different checkout cannot claim it.
+        for (key, draft) in gitDrafts where key != rebased(key) && gitDrafts[rebased(key)] == nil {
+            gitDrafts[rebased(key)] = draft
+            gitDrafts[key] = nil
+        }
+        if let selection = gitView?.selectedID { gitView?.selectedID = rebased(selection) }
+        if let scope = gitView?.scope { gitView?.scope = rebased(scope) }
+        gitSummary = nil
+        gitFetches = nil
+        path = destination
+    }
+
     var accessible: Bool { Self.accessible(path) }
     static func accessible(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
             && isDirectory.boolValue && FileManager.default.isExecutableFile(atPath: path)
     }
+}
+
+struct NotebookState: Codable, Equatable, Sendable {
+    var query = ""
+    var filter: Entry.State?
+    var archived = false
+    var collapsed = Set<Entry.State>()
+    var selected: UUID?
+
+    var filtered: Bool { !query.isEmpty || filter != nil || archived }
 }
 
 extension URL {
@@ -104,6 +142,7 @@ struct Entry: Codable, Identifiable, Equatable, Sendable {
     var source: UUID?
     var group: UUID?
     var batchID: UUID?
+    var splitState: State?
     var rank = 0
     var revision = 0
     var created = Date()
@@ -129,6 +168,7 @@ struct Entry: Codable, Identifiable, Equatable, Sendable {
         !title.trimmed.isEmpty || !body.trimmed.isEmpty || acceptance.contains { !$0.text.trimmed.isEmpty }
     }
     var searchable: String { ([title, body] + acceptance.map(\.text)).joined(separator: "\n") }
+    var canSplit: Bool { !archived && (state.isOpen || state == .idea || state == .decomposed) }
 
     mutating func move(to next: State, at now: Date = .now) {
         if next == .doing {
@@ -166,11 +206,11 @@ struct ImportBatch: Codable, Identifiable, Sendable {
         self.id = UUID()
         self.snapshot = snapshot
         var seen = Set(existing.filter {
-            $0.id != snapshot.id && !$0.archived && [.todo, .doing, .done].contains($0.state)
+            $0.projectID == snapshot.projectID && $0.id != snapshot.id && !$0.archived && [.todo, .doing, .done].contains($0.state)
         }.map { $0.title.matchingTitle })
         self.items = items.map { original in
             var item = original
-            if !seen.insert(item.title.matchingTitle).inserted || item.title.trimmed.isEmpty {
+            if item.problem != nil || item.title.trimmed.isEmpty || !seen.insert(item.title.matchingTitle).inserted {
                 item.selected = false
             }
             return item
@@ -178,13 +218,13 @@ struct ImportBatch: Codable, Identifiable, Sendable {
     }
 
     func entries(for source: Entry, startingAt rank: Int) throws -> [Entry] {
-        guard source.projectID == snapshot.projectID, source.id == snapshot.id, !source.archived,
-              source.state.isOpen || [.idea, .decomposed].contains(source.state) else {
+        guard source.projectID == snapshot.projectID, source.id == snapshot.id, source.canSplit,
+              source.state.isIdea == snapshot.state.isIdea else {
             throw UserError("来源已归档、完成或发生变化，请先检查原条目。")
         }
         let chosen = items.filter(\.selected)
-        guard !chosen.isEmpty, chosen.allSatisfy({ !$0.title.trimmed.isEmpty }) else {
-            throw UserError("请先选择任务并填写有效标题。")
+        guard !chosen.isEmpty, chosen.allSatisfy({ !$0.title.trimmed.isEmpty && $0.problem == nil }) else {
+            throw UserError("请先选择任务，核对错误并填写有效标题。")
         }
         return chosen.enumerated().map { index, item in
             var entry = Entry(project: source.projectID, state: .todo, title: item.title.trimmed, body: item.body)

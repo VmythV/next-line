@@ -24,8 +24,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var workspace: Workspace?
     var window: WorkspaceWindow?
     private var confirmedClose = false
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        pressure.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.workspace?.rebalanceScrollback(pressure: self.pressure.data)
+        }
+        pressure.activate()
         do {
             let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                         appropriateFor: nil, create: true).appendingPathComponent("Nextline")
@@ -56,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             app.selected.activate()
+            app.showGitWindow(focus: false)
         } catch {
             let alert = NSAlert(error: error)
             alert.messageText = "无法打开本地数据，原文件已保留"
@@ -66,12 +73,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard let space = workspace?.selected else { return }
-        space.available = space.project.accessible
-        space.git.enqueue(space.git.repositories.map(\.id))
+        space.refreshAccess()
+        if space.available { space.git.enqueue(space.git.repositories.map(\.id)) }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard workspace?.canQuit() != false else { return false }
+        workspace?.gitWindow?.hide()
         confirmedClose = true
         return true
     }
@@ -83,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        pressure.cancel()
         workspace?.spaces.forEach { $0.shutdown() }
     }
 
@@ -104,7 +113,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         file.addItem(.separator())
         file.addItem(ActionItem("记录灵感", "n") { app.newRecord(.draft) })
         file.addItem(ActionItem("新建任务", "n", shift: true) { app.newRecord(.todo) })
-        file.addItem(ActionItem("完成记录", "\r") { app.selected.closeEditor(complete: true) })
+        file.addItem(ActionItem("完成记录", "\r") {
+            guard let window = app.window, window.isKeyWindow, window.attachedSheet == nil, !window.composing,
+                  !app.selected.terminalFocused, !app.selected.git.focused else { return }
+            app.selected.closeEditor(complete: true)
+        })
         let edit = group("编辑")
         for (title, name, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"),
                                     ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
@@ -124,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.addItem(ActionItem("项目栏", "1") { app.showProjects() })
         view.addItem(ActionItem("聚焦终端", "2") { if app.selected.canvasOpen { app.selected.toggleCanvas() }; app.selected.focusTerminal() })
         view.addItem(ActionItem("任务与灵感", "3") { app.showInspector() })
-        view.addItem(ActionItem("Git 工具窗口", "9") { app.focusMode = false; app.selected.toggleGit() })
+        view.addItem(ActionItem("Git 工具窗口", "9") { app.toggleGitShortcut() })
         view.addItem(ActionItem("专注模式", "f", shift: true) { app.toggleFocusMode() })
         let windows = group("窗口")
         NSApp.windowsMenu = windows
@@ -150,6 +163,7 @@ private final class ActionItem: NSMenuItem {
 @MainActor
 final class WorkspaceWindow: NSWindow {
     weak var workspace: Workspace?
+    var composing: Bool { (firstResponder as? NSTextInputClient)?.hasMarkedText() == true }
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let accepted = super.makeFirstResponder(responder)
         if accepted, let pane = responder as? LocalProcessTerminalView { workspace?.selected.focused(pane) }
@@ -160,6 +174,19 @@ final class WorkspaceWindow: NSWindow {
         guard let app = workspace, attachedSheet == nil else { return super.performKeyEquivalent(with: event) }
         let space = app.selected
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if flags.contains(.command), composing, [36, 76, 13, 34, 40].contains(event.keyCode) { return true }
+        if flags == [.command, .shift], !space.terminalFocused, !space.git.focused,
+           !app.inspectorHidden, !app.focusMode, !space.gitCoversTerminal,
+           (event.keyCode == 34 && (space.editor?.entry.canSplit == true || space.importing != nil)) ||
+           (event.keyCode == 36 && space.reviewing != nil) {
+            if !event.isARepeat { space.importShortcut += 1 }
+            return true
+        }
+        if flags == .command || flags == [.command, .shift], event.keyCode == 40, !app.gitFloating, space.git.focused,
+           !space.terminalFocused, !(firstResponder is NSTextView), !space.git.targets.isEmpty {
+            space.git.openBatch(flags.contains(.shift) ? .push : .commit)
+            return true
+        }
         if flags == .command && event.keyCode == 13 && (space.terminalFocused || space.editor != nil) {
             if space.terminalFocused { space.closePane() }
             else { space.closeEditor() }
@@ -182,10 +209,9 @@ final class WorkspaceWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, attachedSheet == nil, let space = workspace?.selected {
-            let composing = (firstResponder as? NSTextView)?.hasMarkedText() == true
             if event.keyCode == 53 && !composing && !space.terminalFocused {
-                if space.git.focused {
-                    if space.git.enlarged { space.git.enlarged = false } else { space.toggleGit() }
+                if space.git.focused && workspace?.gitFloating != true {
+                    if space.git.enlarged && !space.needsEditorHeight() { space.git.enlarged = false } else { space.toggleGit() }
                     return
                 }
                 if space.canvasOpen { space.toggleCanvas(); return }
@@ -193,7 +219,7 @@ final class WorkspaceWindow: NSWindow {
                 if space.reviewing != nil { space.saveReview(close: true); return }
                 if space.importing != nil { space.cancelImport(); return }
             }
-            if space.terminalFocused, event.keyCode == 36, space.currentPane?.exited == true {
+            if space.terminalFocused, !composing, event.keyCode == 36, space.currentPane?.exited == true {
                 space.restart()
                 return
             }

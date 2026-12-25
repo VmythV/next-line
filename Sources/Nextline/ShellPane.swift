@@ -13,6 +13,7 @@ final class ShellPane: NSView, LocalProcessTerminalViewDelegate {
     var running: Bool { terminal.process.running }
     var exited: Bool { launched && !ended.isHidden }
     private var dark: Bool?
+    private(set) var scrollback = 10_000
 
     init(key: UUID, directory: URL, space: Space) {
         self.key = key
@@ -20,7 +21,7 @@ final class ShellPane: NSView, LocalProcessTerminalViewDelegate {
         self.space = space
         let font = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
         terminal = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 420),
-                                            font: font, options: TerminalOptions(scrollback: 10000))
+                                            font: font, options: TerminalOptions(scrollback: scrollback))
         super.init(frame: terminal.frame)
         wantsLayer = true
         terminal.minimumContrastRatio = 4.5
@@ -85,6 +86,12 @@ final class ShellPane: NSView, LocalProcessTerminalViewDelegate {
         layer?.borderWidth = selected ? 1.5 : 0
     }
 
+    func limitScrollback(to rows: Int) {
+        guard scrollback != rows else { return }
+        scrollback = rows
+        terminal.changeScrollback(rows)
+    }
+
     func launch() {
         guard !launched else { return }
         layoutSubtreeIfNeeded()
@@ -121,12 +128,14 @@ final class ShellPane: NSView, LocalProcessTerminalViewDelegate {
 
     var currentDirectory: URL? {
         let pid = terminal.process.shellPid
-        guard running, pid > 0, tcgetpgrp(terminal.process.childfd) == pid else { return nil }
+        guard running, pid > 0, case let .success(.some(fd)) = terminal.process.duplicatePrimaryDescriptor() else { return nil }
+        defer { close(fd) }
+        guard tcgetpgrp(fd) == pid else { return nil }
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout.size(ofValue: info))
         guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
         let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
-        guard Project.accessible(path) else { return nil }
+        guard terminal.process.shellPid == pid, tcgetpgrp(fd) == pid, Project.accessible(path) else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
     }
 

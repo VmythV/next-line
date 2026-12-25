@@ -1,6 +1,18 @@
 import Foundation
+import Observation
 import Testing
 @testable import Nextline
+
+@Test func gitMissingExecutableCanBeRechecked() async throws {
+    try await repository { root in
+        let missing = await Git.$executable.withValue(root.appendingPathComponent("missing-git")) {
+            await Git.status(root)
+        }
+        #expect(missing.failure?.contains("重新检测") == true)
+        #expect(missing.worktree == nil)
+        #expect(await Git.status(root).worktree != nil)
+    }
+}
 
 @Test func gitPorcelainPathsAndConflicts() throws {
     let data = Data(("# branch.oid (initial)\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\0"
@@ -9,13 +21,27 @@ import Testing
         + "u UU N... 100644 100644 100644 100644 a b c file\0? notes.md\0").utf8)
     let repo = try Repository.parse(data, at: URL(fileURLWithPath: "/tmp"))
     #expect(repo.branch == "main")
-    #expect(repo.ahead == 2 && repo.behind == 1)
+    #expect(repo.trackingKnown && repo.ahead == 2 && repo.behind == 1)
     #expect(repo.changes.count == 4)
     #expect(repo.changes[0].staged && repo.changes[0].unstaged)
     #expect(repo.changes[0].path == "中文 文件\n2.txt")
     #expect(repo.changes[1].original == "old name")
     #expect(repo.changes[2].conflict)
     #expect(repo.changes[3].untracked)
+}
+
+@Test func gitUnknownUpstreamIsNotShownAsSynced() throws {
+    let root = URL(fileURLWithPath: "/tmp")
+    let data = Data("# branch.head main\0# branch.upstream origin/main\0# branch.ab +? -?\0".utf8)
+    var repo = try Repository.parse(data, at: root)
+    #expect(!repo.trackingKnown && repo.upstreamLabel == "未获取 · origin/main")
+    repo.upstream = ""
+    #expect(repo.upstreamLabel == "未设置上游")
+    repo.head = "(initial)"
+    #expect(repo.upstreamLabel == "尚无提交")
+    repo.head = "abcde123"
+    repo.branch = "(detached)"
+    #expect(repo.upstreamLabel == "分离头指针")
 }
 
 @Test func localRepositoryDiscoveryAndDiff() async throws {
@@ -59,6 +85,19 @@ import Testing
     let diff2 = try await Git.diff(actual, change: change2, staged: true)
     #expect(String(decoding: diff2, as: UTF8.self).contains("+unrelated"))
     #expect(!String(decoding: diff2, as: UTF8.self).contains("+first"))
+}
+
+@Test @MainActor func gitUnchangedStatusPreservesCachedListing() {
+    let model = GitPanelModel()
+    let repo = Repository(root: FileManager.default.temporaryDirectory, changes: [Change(path: "note.md", xy: ".M")])
+    model.repositories = [repo]
+    withObservationTracking {
+        _ = model.repositories
+        _ = model.view
+    } onChange: {
+        Issue.record("仓库和选择未变化时不应重建列表")
+    }
+    model.update(repo)
 }
 
 @Test @MainActor func externalGitDirectoryRefreshesOnlyVisibleDiff() async throws {

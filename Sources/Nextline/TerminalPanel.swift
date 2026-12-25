@@ -50,11 +50,16 @@ struct TerminalPanel: View {
                 if !space.available || space.project.tabs.isEmpty {
                     VStack(spacing: 15) {
                         Image(systemName: space.available ? "terminal" : "folder.badge.questionmark").font(.system(size: 31))
-                        if !space.available { Text("项目目录不可用").font(.headline) }
-                        Button(space.available ? "新建终端" : "重新定位") {
-                            if space.available { space.newTab() }
-                            else { workspace.chooseFolder(moving: space) }
-                        }.buttonStyle(.bordered)
+                        if space.available {
+                            Button("新建终端") { space.newTab() }
+                        } else {
+                            Text("项目目录不可用").font(.headline)
+                            Text(space.project.path).font(.callout).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                            HStack {
+                                Button("重新授权…") { workspace.reauthorize(space) }
+                                Button("重新定位…") { workspace.chooseFolder(moving: space) }
+                            }
+                        }
                     }.foregroundStyle(.secondary)
                 }
             }
@@ -92,11 +97,8 @@ struct TerminalPanel: View {
         }
         .draggable(tab.id.uuidString)
         .dropDestination(for: String.self) { ids, _ in
-            guard let source = space.project.tabs.firstIndex(where: { $0.id.uuidString == ids.first }),
-                  let destination = space.project.tabs.firstIndex(where: { $0.id == tab.id }) else { return false }
-            let item = space.project.tabs.remove(at: source)
-            space.project.tabs.insert(item, at: destination)
-            return true
+            guard let value = ids.first, let id = UUID(uuidString: value) else { return false }
+            return space.moveTab(id, to: tab.id)
         }
         .id(tab.id)
     }

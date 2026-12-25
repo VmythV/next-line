@@ -87,6 +87,7 @@ final class TerminalDeck: NSView {
     private func launchVisiblePanes() {
         DispatchQueue.main.async { [weak self] in
             guard let self, let space = self.space, let tab = space.tab, space.available,
+                  space.workspace == nil || space.workspace?.selected === space,
                   self.window != nil, !self.isHiddenOrHasHiddenAncestor else { return }
             self.layoutSubtreeIfNeeded()
             for key in tab.root.leaves {
@@ -98,8 +99,12 @@ final class TerminalDeck: NSView {
     private func build(_ node: Split, space: Space) -> NSView {
         switch node {
         case .pane(let key):
-            let pane = space.panes[key] ?? ShellPane(key: key, directory: space.project.directory, space: space)
-            space.panes[key] = pane
+            let pane: ShellPane
+            if let existing = space.panes[key] { pane = existing }
+            else {
+                pane = ShellPane(key: key, directory: space.project.directory, space: space)
+                space.panes[key] = pane
+            }
             pane.removeFromSuperview()
             return pane
         case let .pair(vertical, fraction, first, second):
@@ -145,7 +150,9 @@ final class TerminalDeck: NSView {
         default: return
         }
         for id in tab.root.leaves {
-            guard let candidate = space.panes[id], convert(candidate.bounds, from: candidate).contains(point) else { continue }
+            // An equal perpendicular split puts the midpoint on its one-point divider.
+            guard let candidate = space.panes[id], candidate !== pane,
+                  convert(candidate.bounds, from: candidate).insetBy(dx: -1, dy: -1).contains(point) else { continue }
             window?.makeFirstResponder(candidate.terminal)
             return
         }
@@ -158,7 +165,7 @@ struct TerminalHost: NSViewRepresentable {
     func makeNSView(context: Context) -> TerminalDeck { space.deck }
 
     func updateNSView(_ deck: TerminalDeck, context: Context) {
-        deck.isHidden = space.canvasOpen || !space.available || space.git.enlarged
+        deck.isHidden = space.canvasOpen || !space.available || space.gitCoversTerminal
         deck.show(space)
     }
 }

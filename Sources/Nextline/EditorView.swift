@@ -5,6 +5,7 @@ struct EditorView: View {
     @Bindable var space: Space
     @FocusState private var focusTitle: Bool
     @ViewState private var showSource = false
+    @ViewState private var showRelated = false
 
     private var entry: Entry { editor.entry }
     private var margin: CGFloat { space.canvasOpen ? 44 : 18 }
@@ -55,19 +56,8 @@ struct EditorView: View {
                         Text(editor.isIdea ? "写下你的想法…" : "描述目标、限制和实现思路…")
                             .foregroundStyle(.tertiary).font(.system(size: 15)).padding(.top, 8)
                     }
-                    WritingArea(text: editor.binding(\.body), focusOnOpen: !editor.isNewTask,
-                                preview: editor.preview, focusRequest: space.focusInspector)
-                        .opacity(editor.preview ? 0 : 1).allowsHitTesting(!editor.preview)
-                    if editor.preview {
-                        MarkdownPreview(source: entry.body) { line in
-                            var lines = entry.body.components(separatedBy: "\n")
-                            guard lines.indices.contains(line - 1),
-                                  let range = lines[line - 1].range(of: #"\[[ xX]\]"#, options: .regularExpression) else { return }
-                            let checked = lines[line - 1][range] == "[ ]"
-                            lines[line - 1].replaceSubrange(range, with: checked ? "[x]" : "[ ]")
-                            editor.binding(\.body).wrappedValue = lines.joined(separator: "\n")
-                        }
-                    }
+                    MarkdownField(text: editor.binding(\.body), preview: editor.preview,
+                                  focusOnOpen: !editor.isNewTask, focusRequest: space.focusInspector)
                 }
                 if !editor.isIdea { acceptance }
             }
@@ -77,29 +67,44 @@ struct EditorView: View {
             HStack(spacing: 10) {
                 Text("\(entry.body.count) 字").foregroundStyle(.secondary).font(.caption)
                 Spacer()
-                if let source = entry.source, let item = space.entries.first(where: { $0.id == source }) {
+                if entry.state == .decomposed {
+                    Button("关联任务") { showRelated = true }
+                        .sheet(isPresented: $showRelated) { RelatedTasks(space: space, item: entry) }
+                }
+                if entry.source != nil {
                     Button("来源") { showSource = true }
                         .popover(isPresented: $showSource) {
-                            let snapshot = space.batches.first(where: { $0.id == entry.batchID })?.snapshot ?? item
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(snapshot.displayTitle).font(.headline)
-                                ScrollView { Text(snapshot.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                            }.padding().frame(width: 340, height: 240)
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text(entry.batchID == nil ? "灵感直转" : "拆解来源").font(.headline)
+                                    if let batch = space.batches.first(where: { $0.id == entry.batchID }) {
+                                        BatchDetails(batch: batch)
+                                    }
+                                    ForEach(space.sources(of: entry)) { snapshot in
+                                        Divider()
+                                        EntryDetails(entry: snapshot)
+                                        if let current = space.entries.first(where: { $0.id == snapshot.id }),
+                                           current.searchable != snapshot.searchable {
+                                            DisclosureGroup("最新版本") { EntryDetails(entry: current) }
+                                        }
+                                    }
+                                }.padding()
+                            }.frame(width: 360, height: 320)
                         }
                 }
-                if !editor.isNewTask && (entry.state.isOpen || [.idea, .decomposed].contains(entry.state)) {
-                    Button("复制拆解提示词") { if editor.flush() { space.copyPrompt(entry) } }
-                    Button("导入清单") {
-                        if editor.flush() {
-                            let saved = entry
-                            if space.closeEditor(refocus: false) { space.openImport(saved) }
-                        }
-                    }
+                if entry.canSplit {
+                    Button("复制拆解提示词") { space.copyPrompt(entry) }
+                    Button("导入清单", action: openImport).help("导入清单  ⇧⌘I")
+                        .onChange(of: space.importShortcut) { openImport() }
                 }
             }
             .controlSize(.small).padding(.horizontal, 16).frame(height: 44)
         }
         .onAppear { if editor.isNewTask { focusTitle = true } }
+    }
+
+    private func openImport() {
+        if space.closeEditor(refocus: false) { space.openImport(entry) }
     }
 
     private var acceptance: some View {

@@ -106,6 +106,7 @@ struct ProjectList: View {
         .buttonStyle(.plain).help(project.archived ? "恢复 \(project.name)" : project.path)
         .contextMenu {
             Button("在 Finder 中显示") { NSWorkspace.shared.open(project.directory) }.disabled(!item.available)
+            if !item.available { Button("重新授权…") { workspace.reauthorize(item) } }
             Button("复制路径") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(project.path, forType: .string) }
             if !project.isHome {
                 Divider()

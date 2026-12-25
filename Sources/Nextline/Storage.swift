@@ -45,10 +45,12 @@ final class Storage: Sendable {
     }
 
     func entries(in project: UUID) throws -> [Entry] {
-        try queue.read { db in
-            try Data.fetchAll(db, sql: "SELECT data FROM entries WHERE project = ?", arguments: [project.uuidString])
-                .map { try JSONDecoder().decode(Entry.self, from: $0) }
-        }
+        try queue.read { db in try Self.entries(in: project, db: db) }
+    }
+
+    private static func entries(in project: UUID, db: Database) throws -> [Entry] {
+        try Data.fetchAll(db, sql: "SELECT data FROM entries WHERE project = ?", arguments: [project.uuidString])
+            .map { try JSONDecoder().decode(Entry.self, from: $0) }
     }
 
     private static func write(_ entry: Entry, in db: Database) throws {
@@ -86,14 +88,19 @@ final class Storage: Sendable {
         }
     }
 
-    func save(_ batch: ImportBatch) throws {
+    func save(_ batch: ImportBatch, updating: Bool = false) throws {
         try queue.write { db in
-            try db.execute(sql: """
-                INSERT INTO batches(id, source, data) VALUES (?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET data = excluded.data
-                WHERE batches.confirmed = 0 AND batches.source = excluded.source
-                """, arguments: [batch.id.uuidString, batch.snapshot.id.uuidString, try JSONEncoder().encode(batch)])
-            guard db.changesCount == 1 else { throw UserError("这批任务已经导入。") }
+            guard batch.result == nil,
+                  try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM entries WHERE id = ? AND project = ?)",
+                                    arguments: [batch.snapshot.id.uuidString, batch.snapshot.projectID.uuidString]) == true else {
+                throw UserError("无法保存候选，请检查来源和导入状态。")
+            }
+            // A delayed edit must never recreate a batch the user has abandoned.
+            let sql = updating
+                ? "UPDATE batches SET data = ? WHERE id = ? AND source = ? AND confirmed = 0"
+                : "INSERT INTO batches(data, id, source) VALUES (?, ?, ?)"
+            try db.execute(sql: sql, arguments: [try JSONEncoder().encode(batch), batch.id.uuidString, batch.snapshot.id.uuidString])
+            guard db.changesCount == 1 else { throw UserError("这批候选已放弃或已导入。") }
         }
     }
 
@@ -112,9 +119,31 @@ final class Storage: Sendable {
                 throw UserError("这批候选已不存在。")
             }
             let pending = try JSONDecoder().decode(ImportBatch.self, from: stored)
+            guard pending.snapshot == batch.snapshot, pending.snapshot.projectID == source.projectID else {
+                throw UserError("候选来源不一致，请重新打开。")
+            }
             if let result = pending.result { return result }
-            let tasks = try batch.entries(for: source, startingAt: rank)
+            guard let data = try Data.fetchOne(db, sql: "SELECT data FROM entries WHERE id = ?", arguments: [source.id.uuidString]),
+                  try JSONDecoder().decode(Entry.self, from: data) == source else {
+                throw UserError("来源已更新，请重新核对原文。")
+            }
+            let tasks = try batch.entries(for: source, startingAt: source.group == nil ? rank : source.rank)
+            if source.group != nil {
+                // Keep the replacements together, in the original child's position.
+                var next = source.rank + tasks.count
+                let following = try Self.entries(in: source.projectID, db: db)
+                    .filter { $0.id != source.id && $0.state == .todo && $0.rank >= source.rank }
+                    .sorted { $0.rank < $1.rank }
+                for var item in following {
+                    if item.rank >= next { break }
+                    item.rank = next
+                    next += 1
+                    item.revision += 1
+                    try Self.write(item, in: db)
+                }
+            }
             var revised = source
+            revised.splitState = source.state
             revised.revision += 1
             revised.updated = .now
             revised.state = source.state.isIdea ? .decomposed : (source.group == nil ? .group : .replaced)

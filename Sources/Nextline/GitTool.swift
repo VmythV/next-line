@@ -5,7 +5,11 @@ struct GitStrip: View {
     private var git: GitPanelModel { space.git }
     var body: some View {
         HStack(spacing: 10) {
-            Button { space.toggleGit() } label: {
+            Button {
+                if space.workspace?.gitFloating == true && space.project.gitVisible {
+                    space.workspace?.showGitWindow(focus: true)
+                } else { space.toggleGit() }
+            } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 13, weight: .semibold))
                     Text("Git").fontWeight(.semibold)
@@ -19,6 +23,9 @@ struct GitStrip: View {
                             Circle().fill(Color.orange).frame(width: 6, height: 6)
                             Text("\(git.changedCount) 个有变化")
                         }
+                        if git.repositories.contains(where: { $0.changes.contains(where: \.conflict) }) {
+                            Label("有冲突", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
                         if git.repositories.contains(where: { $0.failure != nil }) { Image(systemName: "exclamationmark.triangle") }
                     }
                     Spacer()
@@ -27,7 +34,8 @@ struct GitStrip: View {
                         Text(repo.title).font(.system(size: 11, design: .monospaced)).lineLimit(1)
                     }
                     Text("⌘9").foregroundStyle(.secondary)
-                    Image(systemName: space.project.gitVisible ? "chevron.down" : "chevron.up")
+                    Image(systemName: space.workspace?.gitFloating == true ? "macwindow.on.rectangle" :
+                            space.gitShowing() ? "chevron.down" : "chevron.up")
                 }
                 .contentShape(Rectangle()).frame(height: 35)
             }.buttonStyle(.plain).help("展开或收起 Git  ⌘9")
@@ -39,81 +47,100 @@ struct GitStrip: View {
 
 struct GitTool: View {
     @Bindable var space: Space
+    var floating = false
     @FocusState private var focused: Bool
+    @ViewState private var choosingRepo = false
     private var git: GitPanelModel { space.git }
     var body: some View {
+        @Bindable var git = space.git
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Label("本地变更", systemImage: "square.stack.3d.up").fontWeight(.semibold)
-                    .onTapGesture(count: 2) { git.enlarged.toggle() }
-                Spacer()
-                if !space.project.isHome {
-                    if let repo = git.activeRepo {
-                        Glyph("scope", "定位当前终端所在的仓库") {
-                            if let match = git.locate(space.currentPane?.currentDirectory) { git.choose(match) }
-                            else { space.message = "无法核实当前目录，请从左侧选择仓库。" }
-                        }
-                        Button("在新终端打开") { space.newTab(directory: repo.root) }
-                    }
-                    Button("添加仓库…") { addRepository() }
-                    Glyph("arrow.clockwise", "重新发现仓库并刷新") { git.start(space.project) }
-                }
-                Glyph(git.enlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                      git.enlarged ? "还原 Git" : "放大 Git", size: 11) { git.enlarged.toggle() }
-                Glyph("xmark", "收起 Git", size: 11) { space.toggleGit() }
-            }.controlSize(.small).padding(.horizontal, 12).frame(height: 36)
+            toolbar
             Divider()
+            if let problem = git.problem, git.batch == nil, git.browser == nil {
+                HStack {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Text(problem).lineLimit(3).textSelection(.enabled).help(problem)
+                    Spacer()
+                    Glyph("xmark", "关闭提示", size: 10) { git.problem = nil }
+                }.padding(.horizontal, 12).padding(.vertical, 3).background(Color.orange.opacity(0.09))
+            } else if let last = git.lastBatch {
+                HStack {
+                    let success = last.completed.count == last.rows.count
+                    Image(systemName: last.executing ? "clock" : success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(success || last.executing ? Color.sea : .orange)
+                    if let row = last.rows.first, last.rows.count == 1, !last.executing {
+                        Text("\(row.name) · \(row.note)").lineLimit(1).help(row.note)
+                    } else {
+                        Text(last.executing ? "正在\(last.kind.rawValue) · 已成功 \(last.completed.count) 个" : last.summary).lineLimit(1)
+                    }
+                    Button(last.executing ? "查看进度" : "查看结果") { git.batch = last }.buttonStyle(.link)
+                    if last.rows.count == 1, let result = last.rows.first?.result, !last.executing {
+                        Button("查看历史") { git.openHistory(result) }.buttonStyle(.link)
+                    }
+                    Spacer()
+                    if !last.executing {
+                        Glyph("xmark", "关闭提示", size: 10) { git.lastBatch = nil; space.project.gitSummary = nil }
+                    }
+                }.padding(.horizontal, 12).padding(.vertical, 3).background(Color.sea.opacity(0.08))
+            } else if let summary = space.project.gitSummary {
+                HStack {
+                    Text("上次操作 · \(summary)").foregroundStyle(.secondary)
+                    Spacer()
+                    Glyph("xmark", "关闭摘要", size: 10) { space.project.gitSummary = nil }
+                }.padding(.horizontal, 12)
+            }
             if git.repositories.isEmpty {
                 VStack(spacing: 7) {
                     Text(space.project.isHome ? "主目录不自动扫描仓库" : git.scanning ? "正在查找仓库…" : "暂未关联 Git 仓库")
                     Text(space.project.isHome ? "添加本地项目后查看仓库。" : "可以添加已有工作树，不会自动初始化仓库。")
                         .font(.caption).foregroundStyle(.secondary)
+                    if !space.project.isHome { Button("管理仓库…") { git.managing = true } }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                let sections = git.listing(in: space.project)
                 HSplitView {
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(git.repositories) { repo in
-                                Button { git.choose(repo); focused = true } label: {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack {
-                                            Image(systemName: "folder").foregroundStyle(.secondary)
-                                            Text(repo.root.lastPathComponent).fontWeight(.medium).lineLimit(1)
-                                            Spacer()
-                                            Text("\(repo.changes.count)").monospacedDigit()
-                                        }
-                                        Text(repo.failure == nil ? repo.title : "读取失败")
-                                            .foregroundStyle(repo.failure == nil ? Color.secondary : Color.red).lineLimit(1).font(.caption)
-                                        if git.repositories.contains(where: { $0.id != repo.id && $0.root.lastPathComponent == repo.root.lastPathComponent }) {
-                                            Text(repo.root.deletingLastPathComponent().shortPath).font(.caption2)
-                                                .lineLimit(1).truncationMode(.head).foregroundStyle(.secondary)
-                                        }
-                                    }.padding(8)
-                                        .background(repo.id == git.activeRepo?.id ? Color.sea.opacity(0.12) : .clear,
-                                                    in: RoundedRectangle(cornerRadius: 6))
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain).help(repo.id)
-                                    .contextMenu {
-                                        Button("在新标签页打开") { space.newTab(directory: repo.root) }
-                                        Button("在 Finder 中显示") { NSWorkspace.shared.open(repo.root) }
-                                        Button("解除关联") {
-                                            space.project.ignoredRepos.append(repo.id)
-                                            space.project.includedRepos.removeAll { $0 == repo.id }
-                                            git.start(space.project)
-                                        }
-                                    }
-                            }
-                        }.padding(6)
-                    }.frame(minWidth: 125, idealWidth: 190, maxWidth: 320)
+                    if !git.enlarged || git.currentPath == nil {
+                        GitRepositoryList(space: space, sections: sections) { focused = true }
+                            .frame(minWidth: 172, idealWidth: 209, maxWidth: 235)
+                        GitFileList(space: space, sections: sections) { focused = true }
+                            .frame(minWidth: 145, idealWidth: 214, maxWidth: 269)
+                    }
                     if let repo = git.activeRepo {
-                        files(repo).frame(minWidth: 170, idealWidth: 275, maxWidth: 420)
-                        if let failure = repo.failure {
-                            Text(failure).foregroundStyle(.secondary).textSelection(.enabled).padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if !sections.contains(where: { section in
+                            section.id == repo.id && (git.currentPath == nil || section.files.contains { $0.path == git.currentPath })
+                        }) {
+                            VStack(spacing: 8) {
+                                Text(sections.isEmpty ? "没有匹配的仓库" : "选择仓库或文件查看改动").foregroundStyle(.secondary)
+                                Button("显示全部") { git.clearFilters() }.buttonStyle(.link)
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if let failure = repo.failure {
+                            VStack(spacing: 9) {
+                                Text(failure).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(5).help(failure)
+                                HStack {
+                                    Button("重新检测") { git.enqueue([repo.id]) }
+                                    Button("管理仓库…") { git.managing = true }.disabled(git.busy)
+                                }
+                            }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if git.selectedChange?.conflict == true || (git.currentPath == nil && (repo.merging || repo.changes.contains(where: \.conflict))) {
+                            VStack(spacing: 9) {
+                                Text(repo.merging ? "合并尚未完成" : "工作树存在冲突")
+                                Button("处理冲突与合并…") { git.openBrowser(.sync) }
+                                    .buttonStyle(.borderedProminent).disabled(git.busy)
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else if git.currentPath == nil {
                             Text(repo.dirty ? "选择文件查看差异" : "工作树干净")
                                 .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if let change = git.selectedChange, let diff = git.displayedDiff {
+                            let unstage = git.staged
+                            DiffView(space: space, path: change.path, diff: diff, unstage: unstage, busy: git.busy) { line in
+                                git.write(repo) {
+                                    try await Git.changeHunk(repo, change: change, unstage: unstage, preview: diff, line: line)
+                                }
+                            }.id(git.selectedRowID)
                         } else {
-                            DiffView(content: git.preview).id((git.currentPath ?? "") + String(git.staged))
+                            Text(git.preview.isEmpty ? "正在读取差异…" : git.preview)
+                                .foregroundStyle(.secondary).textSelection(.enabled).padding()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
                 }
@@ -124,103 +151,140 @@ struct GitTool: View {
             git.setVisible(true)
             if git.focusOnOpen { focused = true; git.focusOnOpen = false }
         }
-        .onDisappear { git.setVisible(false) }
+        .onDisappear {
+            if !space.project.gitVisible || space.workspace?.gitFloating == floating { git.setVisible(false) }
+        }
+        .onChange(of: git.focusRequest) { focused = true }
+        .onChange(of: git.view) { space.project.gitView = git.view }
         .onChange(of: focused) { git.focused = focused }
-        .onKeyPress(.upArrow) { step(-1) }
-        .onKeyPress(.downArrow) { step(1) }
-        .onKeyPress(.space) { git.enlarged.toggle(); return .handled }
-    }
-
-    private func step(_ direction: Int) -> KeyPress.Result {
-        guard let repo = git.activeRepo else { return .ignored }
-        let rows = repo.changes.filter(\.conflict).map { ($0, false) } +
-                   repo.changes.filter(\.staged).map { ($0, true) } +
-                   repo.changes.filter(\.unstaged).map { ($0, false) } +
-                   repo.changes.filter(\.untracked).map { ($0, false) }
-        guard !rows.isEmpty else { return .ignored }
-        let index = rows.firstIndex { $0.0.path == git.currentPath && $0.1 == git.staged }
-        let next = min(rows.count - 1, max(0, (index ?? -1) + direction))
-        git.show(repo, rows[next].0, staged: rows[next].1)
-        return .handled
-    }
-
-    private func files(_ repo: Repository) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    group("冲突", repo, repo.changes.filter(\.conflict))
-                    group("已暂存", repo, repo.changes.filter(\.staged), staged: true)
-                    group("未暂存", repo, repo.changes.filter(\.unstaged))
-                    group("未跟踪", repo, repo.changes.filter(\.untracked))
-                }.padding(.horizontal, 6)
-            }.onChange(of: (git.currentPath ?? "") + (git.staged ? "#i" : "#w")) { _, id in
-                if git.currentPath != nil { proxy.scrollTo(id) }
-            }
+        .sheet(isPresented: $git.managing) { RepositoryManager(space: space) }
+        .sheet(item: $git.batch, onDismiss: { if floating || !space.terminalFocused { focused = true } }) { batch in
+            GitBatchView(space: space, batch: batch)
+        }
+        .sheet(item: $git.browser, onDismiss: { if floating || !space.terminalFocused { focused = true } }) { browser in
+            GitBrowserView(space: space, browser: browser)
+        }
+        .onKeyPress(.upArrow) { focused && git.step(-1, in: space.project) ? .handled : .ignored }
+        .onKeyPress(.downArrow) { focused && git.step(1, in: space.project) ? .handled : .ignored }
+        .onKeyPress(.space) {
+            guard focused else { return .ignored }
+            git.enlarged.toggle()
+            return .handled
         }
     }
 
-    @ViewBuilder private func group(_ label: String, _ repo: Repository, _ list: [Change], staged: Bool = false) -> some View {
-        if !list.isEmpty {
-            Text(label + " · \(list.count)").font(.caption).foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 9)
-            ForEach(list) { change in
-                Button { git.show(repo, change, staged: staged); focused = true } label: {
+    private var toolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            controls(compact: false)
+            controls(compact: true)
+        }.controlSize(.small).padding(.horizontal, 12).frame(height: 36)
+            .popover(isPresented: $choosingRepo) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("无法定位当前终端，请选择仓库").font(.headline)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(git.repositories) { repo in
+                                Button {
+                                    if git.focusRepository(at: repo.root) { choosingRepo = false }
+                                } label: {
+                                    Label(space.project.repoPath(repo), systemImage: "folder")
+                                        .lineLimit(1).truncationMode(.middle)
+                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5).contentShape(Rectangle())
+                                }.buttonStyle(.plain).disabled(repo.worktree == nil).help(repo.id)
+                            }
+                        }
+                    }.frame(height: min(230, CGFloat(git.repositories.count) * 33))
+                }.padding(15).frame(width: 315)
+            }
+    }
+
+    private func controls(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            if compact && !git.marked.isEmpty {
+                Text(git.selectedRepos.isEmpty ? "变更" : "已选 \(git.selectedRepos.count)").fontWeight(.semibold)
+            } else {
+                Label(git.selectedRepos.isEmpty ? "本地变更" : "已选 \(git.selectedRepos.count) 个仓库",
+                      systemImage: "square.stack.3d.up").fontWeight(.semibold).lineLimit(1)
+                    .onTapGesture(count: 2) { git.enlarged.toggle() }
+            }
+            if !git.selectedRepos.isEmpty {
+                Glyph("xmark.circle", "清空仓库选择", size: 11) { git.selectedRepos.removeAll() }.disabled(git.busy)
+            }
+            if !compact, git.activeRepo != nil {
+                Divider().frame(height: 15)
+                browserButtons.fixedSize().disabled(git.busy)
+                Menu("抓取") { fetchButtons }.fixedSize().disabled(git.busy)
+            }
+            if git.busy { ProgressView().controlSize(.small) }
+            Spacer(minLength: 0)
+            if !space.project.isHome {
+                if let repo = git.activeRepo {
+                    if !git.marked.isEmpty {
+                        Button(compact ? "暂存 \(git.marked.count) 项" : "暂存所选 \(git.marked.count) 项") {
+                            git.changeFiles(repo, repo.changes.filter { git.marked.contains($0.path) && $0.canStage }, unstage: false)
+                        }.fixedSize().disabled(git.busy)
+                    }
+                    let count = git.selectedRepos.count
                     HStack(spacing: 6) {
-                        Image(systemName: change.conflict ? "exclamationmark.triangle" : "doc")
-                            .foregroundStyle(change.conflict ? Color.red : Color.secondary)
-                        Text(change.path).lineLimit(1).truncationMode(.middle)
-                        Spacer()
+                        Button { git.openBatch(.commit) } label: {
+                            Label(count == 0 ? "提交预览 · \(repo.stagedChanges.count)" : "提交 \(count) 个仓库", systemImage: "checkmark.circle")
+                        }.help("查看已暂存文件并填写提交信息  ⌘K")
+                        Button { git.openBatch(.push) } label: {
+                            Label(count == 0 ? "推送预览" : "推送 \(count) 个仓库", systemImage: "arrow.up.circle")
+                        }.help("选择目标并核对待推送提交  ⇧⌘K")
+                    }.fixedSize().disabled(git.busy || (count == 0 && repo.worktree == nil))
+                    Divider().frame(height: 15)
+                    if !compact {
+                        Glyph("scope", "定位当前终端所在的仓库") { locate() }
+                        Glyph("terminal", "在新终端打开") { space.newTab(directory: repo.root) }
                     }
-                    .padding(.vertical, 4).padding(.horizontal, 6)
-                    .background(git.currentPath == change.path && git.staged == staged ? Color.sea.opacity(0.12) : .clear,
-                                in: RoundedRectangle(cornerRadius: 5))
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain).help(change.path)
-                    .id(change.path + (staged ? "#i" : "#w"))
-                    .contextMenu {
-                        Button("复制相对路径") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(change.path, forType: .string)
-                        }
-                        Button("在 Finder 中显示") {
-                            NSWorkspace.shared.activateFileViewerSelecting([repo.root.appendingPathComponent(change.path)])
-                        }
-                    }
-            }
-        }
-    }
-
-    private func addRepository() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.directoryURL = space.project.directory
-        guard panel.runModal() == .OK, let url = panel.url?.resolvingSymlinksInPath() else { return }
-        guard FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path) else {
-            space.message = "请选择 Git 工作树根目录。"; return
-        }
-        if !url.inside(space.project.directory),
-           !confirm("关联项目外的 Git 仓库？", url.path, action: "关联仓库") { return }
-        space.project.ignoredRepos.removeAll { $0 == url.path }
-        if !space.project.includedRepos.contains(url.path) { space.project.includedRepos.append(url.path) }
-        git.start(space.project)
-    }
-}
-
-struct DiffView: View {
-    let content: String
-    var body: some View {
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
-        ScrollView([.horizontal, .vertical]) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(lines.indices, id: \.self) { i in
-                    let line = lines[i]
-                    Text(line.isEmpty ? " " : String(line)).font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(line.hasPrefix("@@") ? Color.blue : .primary)
-                        .padding(.horizontal, 7).padding(.vertical, 1.5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(line.first == "+" ? Color.green.opacity(0.13) : line.first == "-" ? Color.red.opacity(0.12) : .clear)
                 }
-            }.textSelection(.enabled).padding(.vertical, 6)
-        }.frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if compact {
+                    Menu {
+                        if let repo = git.activeRepo {
+                            browserButtons.disabled(git.busy)
+                            Menu("抓取") { fetchButtons }.disabled(git.busy)
+                            Divider()
+                            Button("定位当前终端所在的仓库") { locate() }
+                            Button("在新终端打开") { space.newTab(directory: repo.root) }
+                        }
+                        Button("管理仓库…") { git.managing = true }.disabled(git.busy)
+                        Button("重新发现仓库并刷新") { git.start(space.project) }.disabled(git.busy)
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("更多仓库操作")
+                } else {
+                    Glyph("folder.badge.plus", "管理仓库…") { git.managing = true }.disabled(git.busy)
+                    Glyph("arrow.clockwise", "重新发现仓库并刷新") { git.start(space.project) }.disabled(git.busy)
+                }
+            }
+            Glyph(floating ? "rectangle.bottomthird.inset.filled" : "macwindow.on.rectangle",
+                  floating ? "停靠到底部" : "在独立窗口打开 Git") { space.workspace?.floatGit(!floating) }
+            Glyph(git.enlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                  git.enlarged ? "还原 Git" : "放大 Git", size: 11) { git.enlarged.toggle() }
+            Glyph("xmark", "收起 Git", size: 11) { space.toggleGit() }
+        }
+    }
+
+    @ViewBuilder private var fetchButtons: some View {
+        if let repo = git.activeRepo {
+            Button("当前仓库 · \(repo.root.lastPathComponent)…") { git.openBatch(.fetch, rows: [GitBatch.Row(repo)]) }
+        }
+        if !git.selectedRepos.isEmpty {
+            Button("已选 \(git.selectedRepos.count) 个仓库…") { git.openBatch(.fetch) }
+        }
+        if git.repositories.count > 1 {
+            Button("全部 \(git.repositories.count) 个仓库…") { git.openBatch(.fetch, rows: git.repositories.map { GitBatch.Row($0) }) }
+        }
+    }
+
+    @ViewBuilder private var browserButtons: some View {
+        ForEach(GitBrowser.Tab.allCases, id: \.self) { tab in
+            Button(tab.rawValue) { git.openBrowser(tab) }.disabled(tab != .history && git.activeRepo?.worktree == nil)
+        }
+    }
+
+    private func locate() {
+        guard git.batch == nil, git.browser == nil else { return }
+        choosingRepo = !git.focusRepository(at: space.currentPane?.currentDirectory)
     }
 }
