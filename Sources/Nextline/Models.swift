@@ -143,6 +143,7 @@ struct Entry: Codable, Identifiable, Equatable, Sendable {
     var tags: [String]?
     var priority: Priority?
     var plannedDay: Date?
+    var gitLinks: [TaskGitLink]?
     var archived = false
     var source: UUID?
     var group: UUID?

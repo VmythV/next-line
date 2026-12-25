@@ -241,3 +241,55 @@ import Testing
         #expect(try await Git.stashes(current).count == 1)
     }
 }
+
+@Test @MainActor func taskLinksUseOriginalWorktreesAndCommitIDs() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+    defer { try? FileManager.default.removeItem(at: base) }
+    let store = try Storage(directory: base)
+    let project = Project(directory: base)
+    try store.save(project)
+    let space = try Space(project: project, store: store)
+    for name in ["甲/app", "乙/app"] {
+        let root = base.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try await initializeGitFixture(root)
+        _ = try await Git.run(root, ["commit", "--allow-empty", "-m", name])
+        _ = try await Git.run(root, ["branch", "work"])
+        space.git.repositories.append(await Git.status(root))
+    }
+    let first = space.git.repositories[0], second = space.git.repositories[1]
+    let a = TaskGitLink(first, reference: "refs/heads/work")
+    let b = TaskGitLink(second, reference: "refs/heads/work")
+    let commit = TaskGitLink(first, reference: first.head)
+    #expect(a.id != b.id && a.resolve([second]) == nil)
+    space.begin(.todo)
+    let editor = try #require(space.editor)
+    editor.binding(\.title).wrappedValue = "关联两处改动"
+    for link in [a, b, commit] { editor.toggleLink(link) }
+    try #require(space.closeEditor(complete: true))
+    let saved = try #require(store.entries(in: space.id).first)
+    #expect(saved.gitLinks == [a, b, commit])
+    #expect(saved.state == .todo)
+    #expect(try await a.history(in: first).branch == "refs/heads/work")
+    #expect(try await commit.history(in: first).hash == first.head)
+    do {
+        _ = try await commit.history(in: second)
+        Issue.record("允许了错误的仓库")
+    } catch is UserError {}
+    _ = try await Git.run(first.root, ["branch", "-d", "work"])
+    do {
+        _ = try await a.history(in: first)
+        Issue.record("分支已删除")
+    } catch is UserError {}
+    #expect(try await b.history(in: second).branch == b.reference)
+    space.edit(saved)
+    space.editor?.toggleLink(a)
+    #expect(space.closeEditor())
+    #expect(try store.entries(in: space.id).first?.gitLinks == [b, commit])
+    let export = NotebookExport(project: "项目", entries: [saved])
+    let json = String(decoding: try export.data(json: true), as: UTF8.self)
+    #expect(!json.contains("worktreeID") && !json.contains(base.path))
+    #expect(String(decoding: try export.data(json: false), as: UTF8.self).contains(commit.reference))
+    #expect(await Git.status(first.root).head == first.head)
+    #expect(await Git.status(second.root).branch == second.branch)
+}

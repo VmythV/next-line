@@ -43,13 +43,14 @@ struct EntryBadges: View {
     let entry: Entry
     var body: some View {
         let today = entry.state.isOpen && entry.planned(on: .now)
-        if today || entry.priorityLevel != .normal || !entry.tagLine.isEmpty {
+        if today || entry.priorityLevel != .normal || !entry.tagLine.isEmpty || entry.gitLinks != nil {
             HStack(spacing: 7) {
                 if today { Label("今天", systemImage: "sun.max").foregroundStyle(Color.sea) }
                 if entry.priorityLevel != .normal {
                     Label(entry.priorityLevel.rawValue, systemImage: "flag.fill")
                         .foregroundStyle(entry.priorityLevel == .high ? Color.orange : .secondary)
                 }
+                if let links = entry.gitLinks { Label("Git \(links.count)", systemImage: "link").foregroundStyle(.secondary) }
                 if !entry.tagLine.isEmpty { Text(entry.tagLine).foregroundStyle(.secondary) }
             }.lineLimit(1).font(.caption)
         }

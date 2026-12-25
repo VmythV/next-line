@@ -7,6 +7,7 @@ struct EditorView: View {
     @ViewState private var showSource = false
     @ViewState private var showRelated = false
     @ViewState private var organizing = false
+    @ViewState private var history: TaskGitLink?
 
     private var entry: Entry { editor.entry }
     private var margin: CGFloat { space.canvasOpen ? 44 : 18 }
@@ -45,6 +46,11 @@ struct EditorView: View {
                         .popover(isPresented: $organizing) {
                             PlanningForm(entry) { editor.organize(priority: $0, tags: $1, today: $2) }
                         }
+                    if !editor.isIdea {
+                        Button { editor.linkingGit = true } label: {
+                            Label(entry.gitLinks.map { "Git \($0.count)" } ?? "Git", systemImage: "link")
+                        }.buttonStyle(.plain).foregroundStyle(Color.sea).help("关联 Git 分支和提交")
+                    }
                     Spacer()
                     if let error = editor.saveError {
                         Button("保存失败，重试") { editor.flush() }.buttonStyle(.plain).foregroundStyle(.red).help(error)
@@ -108,6 +114,12 @@ struct EditorView: View {
             .controlSize(.small).padding(.horizontal, 16).frame(height: 44)
         }
         .onAppear { if editor.isNewTask { focusTitle = true } }
+        .sheet(isPresented: $editor.linkingGit, onDismiss: {
+            if let link = history {
+                history = nil
+                Task { await space.viewLink(link) }
+            }
+        }) { TaskGitLinks(space: space, editor: editor, destination: $history) }
     }
 
     private func openImport() {

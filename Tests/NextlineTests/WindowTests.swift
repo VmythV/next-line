@@ -1144,6 +1144,32 @@ private func exerciseMultipleRepositories(_ model: Workspace, at root: URL, wind
     window.setFrame(frame, display: true)
     model.theme = .light
     #expect(git.selectedRepos == selected)
+    model.newRecord(.todo)
+    let task = try #require(space.editor)
+    task.binding(\.title).wrappedValue = "验证导出的客户端和接口"
+    let branch = TaskGitLink(appBefore, reference: "refs/heads/" + appBefore.branch)
+    let commitLink = TaskGitLink(created, reference: created.head)
+    task.toggleLink(branch)
+    task.toggleLink(commitLink)
+    task.linkingGit = true
+    try await waitFor { window.attachedSheet != nil }
+    try await Task.sleep(for: .milliseconds(420))
+    try capture("task-git")
+    task.linkingGit = false
+    try await waitFor { window.attachedSheet == nil }
+    try #require(space.closeEditor(complete: true))
+    #expect(try space.store.entries(in: space.id).first { $0.id == task.entry.id }?.gitLinks == [branch, commitLink])
+    await space.viewLink(commitLink)
+    try await waitFor { window.attachedSheet != nil && git.browser?.commits.first?.oid == created.head }
+    #expect(git.browser?.filter.hash == created.head && git.browser?.historyID == api.id)
+    git.browser = nil
+    try await waitFor { window.attachedSheet == nil }
+    await space.viewLink(branch)
+    try await waitFor { window.attachedSheet != nil && git.browser?.commits.first?.oid == appBefore.head }
+    #expect(git.browser?.filter.branch == branch.reference && git.browser?.historyID == app.id)
+    git.browser = nil
+    try await waitFor { window.attachedSheet == nil }
+    #expect(git.selectedRepos == selected)
     #expect(await Git.status(app.root) == appBefore)
     #expect(space.project.gitDrafts[docs.draftKey] == "整理旧版文档")
     space.toggleGit()

@@ -5,6 +5,7 @@ import Markdown
 @Observable final class Editor {
     private(set) var entry: Entry
     var preview = false
+    var linkingGit = false
     var saveError: String?
     var savedRevision: Int
     private var writeStarted = false

@@ -10,7 +10,16 @@ struct NotebookExport: Codable, Sendable {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            return try encoder.encode(self)
+            let portable = entries.map { item in
+                var copy = item
+                copy.gitLinks = item.gitLinks?.map { link in
+                    var value = link
+                    value.worktreeID = nil
+                    return value
+                }
+                return copy
+            }
+            return try encoder.encode(NotebookExport(project: project, entries: portable))
         }
         var text = "# \(project)\n"
         for entry in entries {
@@ -19,6 +28,9 @@ struct NotebookExport: Codable, Sendable {
             if let priority = entry.priority { text += "\n优先级 · \(priority.rawValue)\n" }
             if let day = entry.plannedDay { text += "\n计划日期 · \(day.formatted(date: .numeric, time: .omitted))\n" }
             if !entry.tagLine.isEmpty { text += "\n\(entry.tagLine)\n" }
+            for link in entry.gitLinks ?? [] {
+                text += "\n- Git · \(link.repository) · \(link.reference)\n"
+            }
             if !entry.body.isEmpty { text += "\n\(entry.body)\n" }
             if !entry.acceptance.isEmpty {
                 text += "\n### 验收条件\n\n"
