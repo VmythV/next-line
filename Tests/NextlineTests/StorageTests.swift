@@ -405,8 +405,29 @@ private func execute(_ sql: String, at root: URL) throws {
         #expect(names.filter { $0.hasPrefix("Daily-") }.count == 7)
         #expect(!names.contains(day.lastPathComponent))
         #expect(names.contains(manual.lastPathComponent))
+        let rolledBack = try store.backup(manual: false, date: date)
+        #expect(FileManager.default.fileExists(atPath: rolledBack.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.backups.path).filter { $0.hasPrefix("Daily-") }.count == 7)
         #expect(try String(contentsOf: unrelated, encoding: .utf8) == "原文件")
         #expect(try store.entries(in: project.id) == [entry])
+    }
+}
+
+@Test func backupRejectsRedirectedDirectoryAndCorruptExistingCopy() throws {
+    try withDatabase { store, _ in
+        let files = FileManager.default
+        let other = store.directory.appendingPathComponent("unrelated")
+        try files.createDirectory(at: other, withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: store.backups, withDestinationURL: other)
+        #expect(throws: (any Error).self) { try store.backup(manual: false) }
+        #expect(try files.contentsOfDirectory(atPath: other.path).isEmpty)
+        try files.removeItem(at: store.backups)
+        let daily = try store.backup(manual: false)
+        try Data().write(to: daily)
+        #expect(throws: UserError.self) { try store.backup(manual: false) }
+        #expect(try Data(contentsOf: daily).isEmpty)
+        let manual = try store.backup(manual: true)
+        #expect(!(try Data(contentsOf: manual)).isEmpty)
     }
 }
 

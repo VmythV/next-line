@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             app.selected.activate()
+            app.backup()
             app.showGitWindow(focus: false)
         } catch {
             let alert = NSAlert(error: error)

@@ -34,30 +34,40 @@ final class Storage: Sendable {
     func backup(manual: Bool, date: Date = .now) throws -> URL {
         let files = FileManager.default
         try files.createDirectory(at: backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard try files.attributesOfItem(atPath: backups.path)[.type] as? FileAttributeType == .typeDirectory else {
+            throw UserError("备份目录不是本地文件夹，请检查 Backups 路径。")
+        }
         let day = date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
         let name = manual ? "Manual-\(day)-\(UUID().uuidString)" : "Daily-\(day)"
         let target = backups.appendingPathComponent(name + ".sqlite")
-        if !manual, files.fileExists(atPath: target.path) { return target }
+        let existing = !manual && files.fileExists(atPath: target.path)
+        if existing, try files.attributesOfItem(atPath: target.path)[.type] as? FileAttributeType != .typeRegular {
+            throw UserError("当天的备份路径已被占用，请检查 Backups 文件夹。")
+        }
         let temporary = backups.appendingPathComponent(".\(UUID().uuidString)")
         defer { try? files.removeItem(at: temporary) }
-        let copy = try DatabaseQueue(path: temporary.path)
-        try queue.backup(to: copy)
+        var configuration = Configuration()
+        configuration.readonly = existing
+        let copy = try DatabaseQueue(path: (existing ? target : temporary).path, configuration: configuration)
+        if !existing { try queue.backup(to: copy) }
         try copy.read { db in
             guard try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok",
+                  try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('projects','entries','batches')") == 3,
                   try Row.fetchOne(db, sql: "PRAGMA foreign_key_check") == nil else {
-                throw UserError("备份校验失败，已保留原有备份。")
+                throw UserError("备份校验失败，已保留原文件。请另做手动备份。")
             }
         }
         try copy.close()
+        if existing { return target }
         try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
         try files.moveItem(at: temporary, to: target)
         if !manual {
             let daily = try files.contentsOfDirectory(at: backups, includingPropertiesForKeys: [.isRegularFileKey])
-                .filter { $0.lastPathComponent.range(of: #"^Daily-\d{4}-\d{2}-\d{2}\.sqlite$"#, options: .regularExpression) != nil }
+                .filter { $0.lastPathComponent != target.lastPathComponent &&
+                    $0.lastPathComponent.range(of: #"^Daily-\d{4}-\d{2}-\d{2}\.sqlite$"#, options: .regularExpression) != nil &&
+                    (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
                 .sorted { $0.lastPathComponent > $1.lastPathComponent }
-            for old in daily.dropFirst(7) where old != target {
-                if try old.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { try files.removeItem(at: old) }
-            }
+            for old in daily.dropFirst(6) { try files.removeItem(at: old) }
         }
         return target
     }

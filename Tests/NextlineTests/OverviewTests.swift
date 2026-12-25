@@ -28,6 +28,12 @@ import Testing
     #expect(Set(hits.map(\.id)) == [active.id, carried.id, high.id, done.id])
     high.organize(priority: .high, tags: [], today: false)
     #expect(try await query.results([high], archived: []).isEmpty)
+    carried.organize(priority: .normal, tags: ["沿用"], today: true)
+    #expect(carried.plannedDay == yesterday && carried.planAction == "移出今天")
+    carried.togglePlan()
+    #expect(try await query.results([carried], archived: []).isEmpty)
+    carried.togglePlan()
+    #expect(carried.planned(on: now))
 }
 
 @Test func globalSearchMatchesAcrossFieldsAndRespectsArchive() async throws {

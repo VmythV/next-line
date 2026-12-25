@@ -41,7 +41,7 @@ struct OverviewQuery: Equatable {
                 switch item.state {
                 case .doing: break
                 case .todo:
-                    guard let day = item.plannedDay, day <= date || item.planned(on: date) else { return false }
+                    guard item.planned(by: date) else { return false }
                 case .done:
                     guard let day = item.completed, calendar.isDate(day, inSameDayAs: date) else { return false }
                 default: return false
@@ -200,7 +200,7 @@ struct Overview: View {
                         Text(space.project.name).foregroundStyle(Color.sea)
                         Text(item.state.rawValue)
                         if space.project.archived || item.archived { Text("已归档") }
-                        if today && item.state.isOpen && item.plannedDay != nil && !item.planned(on: query.date) {
+                        if today && item.state.isOpen && item.planned(by: query.date) && !item.planned(on: query.date) {
                             Text("往日未完成").foregroundStyle(.orange)
                         }
                         EntryBadges(entry: item)
@@ -211,9 +211,8 @@ struct Overview: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).help(space.project.path)
             if !space.project.archived && !item.archived && item.state.isOpen {
-                let planned = item.planned(on: query.date)
-                Glyph(planned ? "sun.max.fill" : "sun.max", planned ? "移出今天" : "加入今天要做") {
-                    change(item, in: space) { space.modify(item) { $0.plannedDay = planned ? nil : .now } }
+                Glyph(item.planned(by: query.date) ? "sun.max.fill" : "sun.max", item.planAction) {
+                    change(item, in: space) { space.modify(item) { $0.togglePlan() } }
                 }
             }
         }.padding(.vertical, 12).padding(.horizontal, 5)

@@ -30,10 +30,24 @@ extension Entry {
         plannedDay.map { Calendar.current.isDate($0, inSameDayAs: date) } ?? false
     }
 
+    func planned(by date: Date) -> Bool {
+        guard let plannedDay else { return false }
+        return plannedDay <= date || planned(on: date)
+    }
+
+    var planAction: String {
+        if !planned(by: .now) { return "加入今天要做" }
+        return state == .doing ? "清除计划日期（进行中仍会显示）" : "移出今天"
+    }
+
+    mutating func togglePlan() {
+        plannedDay = planned(by: .now) ? nil : .now
+    }
+
     mutating func organize(priority: Priority, tags: [String], today: Bool) {
         self.tags = tags.isEmpty ? nil : tags
         if !state.isIdea { self.priority = priority == .normal ? nil : priority }
-        if (state.isOpen || state == .taskDraft) && today != planned(on: .now) {
+        if (state.isOpen || state == .taskDraft) && today != planned(by: .now) {
             plannedDay = today ? .now : nil
         }
     }
@@ -70,7 +84,7 @@ struct PlanningForm: View {
         self.save = save
         _priority = .init(initialValue: item.priorityLevel)
         _tags = .init(initialValue: (item.tags ?? []).joined(separator: "，"))
-        _today = .init(initialValue: item.planned(on: .now))
+        _today = .init(initialValue: item.planned(by: .now))
     }
 
     var body: some View {

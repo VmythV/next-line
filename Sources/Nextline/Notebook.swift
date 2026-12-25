@@ -309,8 +309,8 @@ struct Notebook: View {
     @ViewBuilder private func actions(_ item: Entry) -> some View {
         if !item.archived {
             if item.state.isOpen {
-                Button(item.planned(on: .now) ? "移出今天" : "加入今天要做") {
-                    space.modify(item) { $0.plannedDay = item.planned(on: .now) ? nil : .now }
+                Button(item.planAction) {
+                    space.modify(item) { $0.togglePlan() }
                 }
             }
             Button(item.state.isIdea ? "编辑标签…" : "优先级与标签…") { organizing = item }
