@@ -3,8 +3,10 @@ import GRDB
 
 final class Storage: Sendable {
     private let queue: DatabaseQueue
+    let directory: URL
 
     init(directory: URL) throws {
+        self.directory = directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         queue = try DatabaseQueue(path: directory.appendingPathComponent("Nextline.sqlite").path)
@@ -25,6 +27,39 @@ final class Storage: Sendable {
                 """)
         }
         try migrator.migrate(queue)
+    }
+
+    var backups: URL { directory.appendingPathComponent("Backups", isDirectory: true) }
+
+    func backup(manual: Bool, date: Date = .now) throws -> URL {
+        let files = FileManager.default
+        try files.createDirectory(at: backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let day = date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        let name = manual ? "Manual-\(day)-\(UUID().uuidString)" : "Daily-\(day)"
+        let target = backups.appendingPathComponent(name + ".sqlite")
+        if !manual, files.fileExists(atPath: target.path) { return target }
+        let temporary = backups.appendingPathComponent(".\(UUID().uuidString)")
+        defer { try? files.removeItem(at: temporary) }
+        let copy = try DatabaseQueue(path: temporary.path)
+        try queue.backup(to: copy)
+        try copy.read { db in
+            guard try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok",
+                  try Row.fetchOne(db, sql: "PRAGMA foreign_key_check") == nil else {
+                throw UserError("备份校验失败，已保留原有备份。")
+            }
+        }
+        try copy.close()
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+        try files.moveItem(at: temporary, to: target)
+        if !manual {
+            let daily = try files.contentsOfDirectory(at: backups, includingPropertiesForKeys: [.isRegularFileKey])
+                .filter { $0.lastPathComponent.range(of: #"^Daily-\d{4}-\d{2}-\d{2}\.sqlite$"#, options: .regularExpression) != nil }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            for old in daily.dropFirst(7) where old != target {
+                if try old.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { try files.removeItem(at: old) }
+            }
+        }
+        return target
     }
 
     func projects() throws -> [Project] {

@@ -148,6 +148,9 @@ struct Workbench: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(Color.sea)
         .transaction { if workspace.conservingPower { $0.disablesAnimations = true } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            workspace.backup()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             workspace.conservingPower = ProcessInfo.processInfo.shouldConservePower
         }

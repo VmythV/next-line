@@ -61,10 +61,12 @@ struct ProjectList: View {
                     Divider()
                     Toggle("新终端启用 Metal 绘制", isOn: $metal)
                     Divider()
-                    Button("在 Finder 显示本地数据") {
-                        if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-                            NSWorkspace.shared.open(base.appendingPathComponent("Nextline"))
-                        }
+                    Button(workspace.backingUp ? "正在备份…" : "立即备份所有项目") { workspace.backup(manual: true) }
+                        .disabled(workspace.backingUp)
+                    Button("在 Finder 显示本地数据") { NSWorkspace.shared.open(workspace.store.directory) }
+                    Menu("导出当前项目") {
+                        Button("Markdown…") { workspace.exportNotebook(json: false) }
+                        Button("JSON…") { workspace.exportNotebook(json: true) }
                     }
                 } label: { Image(systemName: "gearshape") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 20).help("偏好设置")

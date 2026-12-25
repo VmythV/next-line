@@ -54,6 +54,8 @@ enum AppTheme: String {
         didSet { selected.workspace = self }
     }
     var showArchive = false
+    var backingUp = false
+    @ObservationIgnored var lastBackup: Date?
     var sidebarHidden = false
     var inspectorHidden = false
     var focusMode = false

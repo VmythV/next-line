@@ -369,3 +369,95 @@ private func execute(_ sql: String, at root: URL) throws {
     #expect(tasks.first?.source == source.id)
     #expect(tasks.first?.rank == 4)
 }
+
+@Test func backupsRestorePendingWorkAndRotateOnlyDailyCopies() throws {
+    try withDatabase { store, project in
+        var entry = Entry(project: project.id, state: .idea, title: "备份时的文字")
+        try store.save([entry])
+        let batch = ImportBatch(snapshot: entry, items: [Candidate(title: "候选任务")], existing: [])
+        try store.save(batch)
+        let date = Date.now
+        let day = try store.backup(manual: false, date: date)
+        let manual = try store.backup(manual: true, date: date)
+        let attributes = try FileManager.default.attributesOfItem(atPath: manual.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o600)
+        entry.revision += 1
+        entry.title = "后面修改过"
+        try store.save([entry])
+        try store.abandon(batch)
+        #expect(try store.backup(manual: false, date: date) == day)
+        for file in [day, manual] {
+            let restore = store.directory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: restore, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: file, to: restore.appendingPathComponent("Nextline.sqlite"))
+            let restored = try Storage(directory: restore)
+            #expect(try restored.projects() == [project])
+            #expect(try restored.entries(in: project.id) == [batch.snapshot])
+            #expect(try restored.batches(in: project.id).map(\.id) == [batch.id])
+            #expect(try restored.confirm(batch, source: batch.snapshot, startingAt: 0).count == 1)
+        }
+        let unrelated = store.backups.appendingPathComponent("保留.sqlite")
+        try Data("原文件".utf8).write(to: unrelated)
+        for offset in 1...9 {
+            _ = try store.backup(manual: false, date: Calendar.current.date(byAdding: .day, value: offset, to: date)!)
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: store.backups.path)
+        #expect(names.filter { $0.hasPrefix("Daily-") }.count == 7)
+        #expect(!names.contains(day.lastPathComponent))
+        #expect(names.contains(manual.lastPathComponent))
+        #expect(try String(contentsOf: unrelated, encoding: .utf8) == "原文件")
+        #expect(try store.entries(in: project.id) == [entry])
+    }
+}
+
+@Test func portableExportPreservesMarkdownAndExcludesWorkspaceSettings() throws {
+    var project = Project(directory: URL(fileURLWithPath: "/private/tmp/test/Example"))
+    project.gitDrafts = ["repo": "private-commit"]
+    var task = Entry(project: project.id, state: .done, title: "中文", body: "**保留**\n换行")
+    task.acceptance = [.init(text: "正常退出", checked: true), .init(text: "重开")]
+    task.archived = true
+    let draft = Entry(project: project.id, state: .draft, body: "未完成")
+    let export = NotebookExport(project: project.name, entries: [draft, task])
+    let data = try export.data(json: true)
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let result = try decoder.decode(NotebookExport.self, from: data)
+    #expect(result.entries.map(\.id) == [draft.id, task.id])
+    #expect(result.entries.last?.acceptance == task.acceptance)
+    #expect(!String(decoding: data, as: UTF8.self).contains("private-commit"))
+    #expect(!String(decoding: data, as: UTF8.self).contains(project.path))
+    let text = String(decoding: try export.data(json: false), as: UTF8.self)
+    #expect(text.contains("## 未完成") && text.contains("已归档"))
+    #expect(text.contains("**保留**\n换行") && text.contains("- [x] 正常退出\n- [ ] 重开"))
+}
+
+@Test func invalidBackupLeavesExistingCopiesAlone() throws {
+    try withDatabase { store, project in
+        let original = try store.backup(manual: true)
+        let bytes = try Data(contentsOf: original)
+        try store.save([Entry(project: project.id, state: .todo, title: "测试")])
+        try execute("PRAGMA foreign_keys = OFF; UPDATE entries SET project = 'missing'", at: store.directory)
+        #expect(throws: UserError.self) { try store.backup(manual: false) }
+        #expect(try Data(contentsOf: original) == bytes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.backups.path) == [original.lastPathComponent])
+    }
+}
+
+@Test @MainActor func dailyBackupStartsAfterFirstSavedNote() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try Storage(directory: root)
+    let workspace = try Workspace(store: store, home: root)
+    workspace.backup()
+    #expect(!workspace.backingUp)
+    workspace.selected.begin(.draft)
+    workspace.selected.editor?.binding(\.body).wrappedValue = "跨日验证"
+    try #require(workspace.selected.flush())
+    workspace.backup()
+    let deadline = ContinuousClock.now + .seconds(4)
+    while workspace.backingUp && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(workspace.lastBackup != nil)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: store.backups.path).count == 1)
+    workspace.backup()
+    #expect(!workspace.backingUp)
+}

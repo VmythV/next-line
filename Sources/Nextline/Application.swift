@@ -73,8 +73,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard let space = workspace?.selected else { return }
+        workspace?.backup()
         space.refreshAccess()
         if space.available { space.git.enqueue(space.git.repositories.map(\.id)) }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        workspace?.backup()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
