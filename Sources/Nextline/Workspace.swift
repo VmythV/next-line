@@ -54,6 +54,7 @@ enum AppTheme: String {
         didSet { selected.workspace = self }
     }
     var showArchive = false
+    var overview: OverviewMode?
     var backingUp = false
     @ObservationIgnored var lastBackup: Date?
     var sidebarHidden = false
@@ -296,6 +297,7 @@ enum AppTheme: String {
     var entries: [Entry]
     var batches: [ImportBatch]
     var editor: Editor?
+    var groupPreview: Entry?
     var expanded = false
     var canvasOpen: Bool { expanded && editor != nil }
     var focusInspector = 0

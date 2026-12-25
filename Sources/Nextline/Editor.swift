@@ -33,6 +33,12 @@ import Markdown
         })
     }
 
+    func organize(priority: Entry.Priority, tags: [String], today: Bool) {
+        let previous = entry
+        entry.organize(priority: priority, tags: tags, today: today)
+        if entry != previous { changed() }
+    }
+
     private func changed() {
         entry.revision += 1
         entry.updated = .now
@@ -194,6 +200,7 @@ extension Space {
             message = "请先处理待确认的拆解结果。"; return
         }
         var task = Entry(project: id, state: .todo, title: entry.displayTitle, body: entry.body)
+        task.tags = entry.tags
         task.source = entry.id
         task.rank = nextRank
         task.created = entry.created

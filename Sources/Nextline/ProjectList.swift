@@ -25,6 +25,14 @@ struct ProjectList: View {
             }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 30)
                 .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
                 .padding(.horizontal, 12).padding(.top, 13)
+            HStack(spacing: 8) {
+                Button { workspace.showOverview(.today) } label: {
+                    Label("今天要做", systemImage: "sun.max").foregroundStyle(Color.sea)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("今天要做  ⌘0")
+                Glyph("doc.text.magnifyingglass", "跨项目搜索  ⇧⌘O") { workspace.showOverview(.search) }
+            }.font(.system(size: 13, weight: .medium)).padding(.leading, 18).padding(.trailing, 9).padding(.top, 10)
+            Divider().padding(.horizontal, 12).padding(.top, 9)
             HStack {
                 Text(workspace.showArchive ? "已归档" : "本地项目")
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)

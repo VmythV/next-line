@@ -80,6 +80,7 @@ struct Grip: View {
 
 struct Workbench: View {
     @Bindable var workspace: Workspace
+    @ViewState private var destination: Entry?
     @AppStorage("leftWidth") private var left = 214.0
     @AppStorage("rightWidth") private var right = 352.0
     @AppStorage("gitHeight") private var bottom = 284.0
@@ -148,6 +149,11 @@ struct Workbench: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(Color.sea)
         .transaction { if workspace.conservingPower { $0.disablesAnimations = true } }
+        .sheet(item: $workspace.overview, onDismiss: {
+            if let destination { workspace.reveal(destination); self.destination = nil }
+        }) { mode in
+            Overview(workspace: workspace, mode: mode, destination: $destination)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             workspace.backup()
         }

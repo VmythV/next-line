@@ -34,7 +34,8 @@ extension Space {
             return item.state.isIdea == ideas && item.state != .replaced && item.archived == options.archived
                 && (!item.state.isDraft || item.hasContent)
                 && (options.filter == nil || item.state == options.filter)
-                && (options.query.isEmpty || item.searchable.localizedCaseInsensitiveContains(options.query))
+                && (options.priority == nil || item.priorityLevel == options.priority)
+                && item.matches(options.query)
         }
         return Dictionary(grouping: matching, by: \.state).mapValues { rows in
             rows.sorted {
@@ -72,7 +73,7 @@ extension Space {
 struct Notebook: View {
     @Bindable var space: Space
     @FocusState private var searching: Bool
-    @ViewState private var group: Entry?
+    @ViewState private var organizing: Entry?
     private var ideas: Bool { space.page == .ideas }
     private var states: [Entry.State] { ideas ? [.draft, .idea, .decomposed] : [.taskDraft, .doing, .todo, .done, .group] }
 
@@ -99,11 +100,19 @@ struct Notebook: View {
                 Spacer(minLength: 0)
                 if space.resultIDs == nil {
                     Menu {
-                        Button("全部") { space.notebook.filter = nil; space.notebook.archived = false }
+                        Button("全部") { space.clearFilters() }
                         ForEach(states, id: \.self) { state in
                             Button(state.rawValue) { space.notebook.filter = state; space.notebook.archived = false }
                         }
                         Divider()
+                        if !ideas {
+                            Menu("优先级") {
+                                Button("不限优先级") { space.notebook.priority = nil }
+                                ForEach(Entry.Priority.allCases, id: \.self) { level in
+                                    Button(level.rawValue) { space.notebook.priority = level }
+                                }
+                            }
+                        }
                         Button("已归档") { space.notebook.filter = nil; space.notebook.archived = true }
                     } label: { Image(systemName: "line.3.horizontal.decrease").frame(width: 24) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 25).help("筛选与归档")
@@ -178,7 +187,12 @@ struct Notebook: View {
         }
         .background(Color.panel)
         .onChange(of: space.focusInspector) { searching = true }
-        .sheet(item: $group) { item in RelatedTasks(space: space, item: item) }
+        .sheet(item: $space.groupPreview) { item in RelatedTasks(space: space, item: item) }
+        .sheet(item: $organizing) { item in
+            PlanningForm(item) { priority, tags, today in
+                _ = space.modify(item) { $0.organize(priority: priority, tags: tags, today: today) }
+            }
+        }
     }
 
     @ViewBuilder private var search: some View {
@@ -188,16 +202,17 @@ struct Notebook: View {
                 .onSubmit {
                     let matches = space.sections().values.flatMap { $0 }
                     guard matches.count == 1, let item = matches.first else { return }
-                    if item.state == .group { group = item } else { space.edit(item) }
+                    if item.state == .group { space.groupPreview = item } else { space.edit(item) }
                 }
             if !space.notebook.query.isEmpty { Glyph("xmark.circle.fill", "清空搜索", size: 12) { space.notebook.query = "" } }
         }
         .font(.system(size: 12)).padding(.horizontal, 9).frame(height: 31)
         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
         .padding(.horizontal, 15).padding(.top, 14)
-        if space.notebook.archived || space.notebook.filter != nil {
+        if space.notebook.archived || space.notebook.filter != nil || space.notebook.priority != nil {
             HStack {
                 Text(space.notebook.archived ? "已归档" : space.notebook.filter?.rawValue ?? "")
+                if let priority = space.notebook.priority { Text("优先级 · " + priority.rawValue) }
                 Spacer()
                 Button("清除筛选") { space.clearFilters() }.buttonStyle(.plain).foregroundStyle(Color.sea)
             }.font(.caption).padding(.horizontal, 17).padding(.top, 10)
@@ -259,10 +274,11 @@ struct Notebook: View {
                 }.buttonStyle(.plain).disabled(item.archived).help(item.state == .done ? "重新打开" : "完成")
             }
             Button {
-                if item.state == .group { space.notebook.selected = item.id; group = item } else { space.edit(item) }
+                if item.state == .group { space.notebook.selected = item.id; space.groupPreview = item } else { space.edit(item) }
             } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(2).strikethrough(item.state == .done)
+                    EntryBadges(entry: item)
                     if item.state == .group || item.state == .decomposed {
                         Text(space.progress(for: item)).font(.caption).foregroundStyle(.secondary)
                     } else if let group = item.group, let parent = space.entries.first(where: { $0.id == group }) {
@@ -292,6 +308,13 @@ struct Notebook: View {
 
     @ViewBuilder private func actions(_ item: Entry) -> some View {
         if !item.archived {
+            if item.state.isOpen {
+                Button(item.planned(on: .now) ? "移出今天" : "加入今天要做") {
+                    space.modify(item) { $0.plannedDay = item.planned(on: .now) ? nil : .now }
+                }
+            }
+            Button(item.state.isIdea ? "编辑标签…" : "优先级与标签…") { organizing = item }
+            Divider()
             if item.state == .todo { Button("开始") { space.move(item, to: .doing) } }
             if item.state == .doing { Button("放回待办") { space.move(item, to: .todo) } }
             if item.state.isOpen { Button("完成") { space.move(item, to: .done) } }

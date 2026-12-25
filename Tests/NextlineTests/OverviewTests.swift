@@ -1,0 +1,93 @@
+import Foundation
+import Testing
+@testable import Nextline
+
+@Test func todayIncludesOpenWorkAcrossProjectsAndRollsOver() async throws {
+    let a = UUID(), b = UUID(), inactive = UUID()
+    let now = Date.now
+    let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now)!
+    let unscheduled = Entry(project: a, state: .todo, title: "以后处理")
+    var carried = Entry(project: a, state: .todo, title: "昨天的计划")
+    carried.plannedDay = yesterday
+    var high = Entry(project: b, state: .todo, title: "今天")
+    high.plannedDay = now
+    high.priority = .high
+    var done = Entry(project: b, state: .todo, title: "完成于今天")
+    done.move(to: .done, at: now)
+    var earlier = Entry(project: a, state: .todo, title: "昨天完成")
+    earlier.move(to: .done, at: yesterday)
+    var archived = Entry(project: b, state: .doing, title: "已归档")
+    archived.archived = true
+    let hidden = Entry(project: inactive, state: .doing, title: "归档项目")
+    let active = Entry(project: a, state: .doing, title: "进行中")
+    let data = [archived, done, unscheduled, active, earlier, carried, high, hidden]
+    let query = OverviewQuery(mode: .today, date: now)
+    let hits = try await query.results(data, archived: [inactive])
+    #expect(hits.first?.id == high.id)
+    #expect(hits.last?.id == done.id)
+    #expect(Set(hits.map(\.id)) == [active.id, carried.id, high.id, done.id])
+    high.organize(priority: .high, tags: [], today: false)
+    #expect(try await query.results([high], archived: []).isEmpty)
+}
+
+@Test func globalSearchMatchesAcrossFieldsAndRespectsArchive() async throws {
+    let a = UUID(), b = UUID()
+    var first = Entry(project: a, state: .todo, title: "开发", body: "转存 Markdown")
+    let tags = Entry.normalizedTags(" #Git,git，Swift  中文、C# #")
+    #expect(tags == ["Git", "Swift", "中文", "C#"])
+    first.organize(priority: .low, tags: tags, today: false)
+    first.acceptance = [.init(text: "校验中文标点")]
+    let second = Entry(project: b, state: .idea, title: "开发", body: "留作参考")
+    var archived = Entry(project: a, state: .done, title: "开发文档")
+    archived.archived = true
+    let replaced = Entry(project: a, state: .replaced, title: "开发")
+    var query = OverviewQuery(mode: .search, text: "#git 标点 markdown")
+    let records = [first, second, archived, replaced]
+    #expect(query.excerpt(first)?.contains("Markdown") == true)
+    var long = first
+    long.body = String(repeating: "一", count: 12_000) + "标点"
+    #expect(query.excerpt(long)?.hasSuffix("标点") == true)
+    #expect(try await query.results(records, archived: []).map(\.id) == [first.id])
+    query.text = "开发"
+    #expect(try await query.results(records, archived: [b]).map(\.id) == [first.id])
+    query.includeArchived = true
+    #expect(try await query.results(records, archived: [b]).count == 3)
+    query.page = .ideas
+    #expect(try await query.results(records, archived: [b]).map(\.id) == [second.id])
+    let export = NotebookExport(project: "测试", entries: [first])
+    let markdown = String(decoding: try export.data(json: false), as: UTF8.self)
+    #expect(markdown.contains("#Swift") && markdown.contains("优先级 · 低"))
+}
+
+@Test @MainActor func taskPlanningPersistsAndSurvivesImport() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try Storage(directory: root)
+    let workspace = try Workspace(store: store, home: root)
+    let space = workspace.selected
+    space.begin(.todo)
+    let editor = try #require(space.editor)
+    editor.binding(\.title).wrappedValue = "任务"
+    editor.organize(priority: .high, tags: ["性能"], today: true)
+    try #require(space.closeEditor(complete: true))
+    let task = try #require(store.entries(in: space.id).first)
+    #expect(task.planned(on: .now) && task.tags == ["性能"] && task.priority == .high)
+    space.notebook.priority = .low
+    #expect(space.sections().isEmpty)
+    space.notebook.priority = .high
+    space.notebook.query = "#性能"
+    #expect(space.sections()[.todo]?.first == task)
+    let batch = ImportBatch(snapshot: task, items: [Candidate(title: "压测")], existing: [task])
+    try space.saveBatch(batch)
+    try space.importTasks(batch)
+    let child = try #require(space.entries.first { $0.group == task.id })
+    #expect(child.plannedDay == task.plannedDay && child.tags == task.tags && child.priority == task.priority)
+    try #require(space.flush())
+    let fresh = try Workspace(store: Storage(directory: root), home: root)
+    #expect(fresh.selected.notebook.priority == .high)
+    #expect(fresh.selected.sections()[.todo]?.first == child)
+    fresh.showOverview(.today)
+    #expect(fresh.overview == .today)
+    fresh.reveal(child)
+    #expect(fresh.selected.editor?.entry == child)
+}

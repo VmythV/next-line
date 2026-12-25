@@ -366,6 +366,15 @@ import Testing
     let task = try #require(first.entries.first { $0.state == .todo })
     first.edit(task)
     let taskEditor = try #require(first.editor)
+    taskEditor.organize(priority: .high, tags: ["导出", "Markdown"], today: true)
+    model.showOverview(.today)
+    try await waitForCondition { window.attachedSheet != nil }
+    try await Task.sleep(for: .milliseconds(410))
+    try capture("today")
+    model.overview = nil
+    try await waitForCondition { window.attachedSheet == nil }
+    #expect(first.editor === taskEditor)
+    #expect(try store.entries(in: first.id).first { $0.id == task.id }?.priority == .high)
     taskEditor.binding(\.body).wrappedValue = "## 新说明\n\(home.path)\nhttps://user:fakePassword@example.invalid/p?token=secret"
     taskEditor.binding(\.acceptance).wrappedValue = [.init(text: "不覆盖原文件")]
     first.copyPrompt(task, to: privateBoard)
@@ -375,6 +384,21 @@ import Testing
     #expect(try store.entries(in: first.id).first { $0.id == task.id }?.body == taskEditor.entry.body)
     #expect(first.closeEditor())
     first.resultIDs = nil
+    let elsewhere = try #require(model.spaces.first { $0 !== first && !$0.project.archived })
+    model.select(elsewhere)
+    model.newRecord(.draft)
+    let unsaved = try #require(elsewhere.editor)
+    unsaved.binding(\.body).wrappedValue = "保留尚未离开的草稿"
+    model.showOverview(.search)
+    try await waitForCondition { (window.attachedSheet?.firstResponder as? NSTextView)?.isFieldEditor == true }
+    let field = try #require(window.attachedSheet?.firstResponder as? NSTextView)
+    field.insertText("#Markdown 不覆盖", replacementRange: NSRange(location: 0, length: 0))
+    try await Task.sleep(for: .milliseconds(360))
+    try capture("global-search")
+    field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await waitForCondition { window.attachedSheet == nil && model.selected === first && first.editor?.entry.id == task.id }
+    #expect(try store.entries(in: elsewhere.id).first { $0.id == unsaved.entry.id }?.body == unsaved.entry.body)
+    #expect(first.closeEditor())
     #expect(first.flush())
     let saved = try store.projects().first
     #expect(saved?.tabs == first.project.tabs)

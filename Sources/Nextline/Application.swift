@@ -115,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         main.addItem(withTitle: "退出 Nextline", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = group("项目")
         file.addItem(ActionItem("添加项目…", "o") { app.chooseFolder() })
+        file.addItem(ActionItem("跨项目搜索…", "o", shift: true) { app.showOverview(.search) })
+        file.addItem(ActionItem("今天要做", "0") { app.showOverview(.today) })
         file.addItem(.separator())
         file.addItem(ActionItem("记录灵感", "n") { app.newRecord(.draft) })
         file.addItem(ActionItem("新建任务", "n", shift: true) { app.newRecord(.todo) })

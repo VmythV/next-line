@@ -67,11 +67,12 @@ struct Project: Codable, Identifiable, Equatable, Sendable {
 struct NotebookState: Codable, Equatable, Sendable {
     var query = ""
     var filter: Entry.State?
+    var priority: Entry.Priority?
     var archived = false
     var collapsed = Set<Entry.State>()
     var selected: UUID?
 
-    var filtered: Bool { !query.isEmpty || filter != nil || archived }
+    var filtered: Bool { !query.isEmpty || filter != nil || priority != nil || archived }
 }
 
 extension URL {
@@ -138,6 +139,9 @@ struct Entry: Codable, Identifiable, Equatable, Sendable {
     var title: String
     var body: String
     var acceptance: [Condition] = []
+    var tags: [String]?
+    var priority: Priority?
+    var plannedDay: Date?
     var archived = false
     var source: UUID?
     var group: UUID?
@@ -167,7 +171,7 @@ struct Entry: Codable, Identifiable, Equatable, Sendable {
     var hasContent: Bool {
         !title.trimmed.isEmpty || !body.trimmed.isEmpty || acceptance.contains { !$0.text.trimmed.isEmpty }
     }
-    var searchable: String { ([title, body] + acceptance.map(\.text)).joined(separator: "\n") }
+    var searchable: String { ([title, body, tagLine] + acceptance.map(\.text)).joined(separator: "\n") }
     var canSplit: Bool { !archived && (state.isOpen || state == .idea || state == .decomposed) }
 
     mutating func move(to next: State, at now: Date = .now) {
@@ -228,6 +232,9 @@ struct ImportBatch: Codable, Identifiable, Sendable {
         }
         return chosen.enumerated().map { index, item in
             var entry = Entry(project: source.projectID, state: .todo, title: item.title.trimmed, body: item.body)
+            entry.tags = source.tags
+            entry.priority = source.priority
+            entry.plannedDay = source.plannedDay
             entry.acceptance = item.acceptance.map(\.trimmed).filter { !$0.isEmpty }.map { .init(text: $0) }
             entry.rank = rank + index
             entry.batchID = id

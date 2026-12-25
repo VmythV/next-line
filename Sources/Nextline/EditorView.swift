@@ -6,6 +6,7 @@ struct EditorView: View {
     @FocusState private var focusTitle: Bool
     @ViewState private var showSource = false
     @ViewState private var showRelated = false
+    @ViewState private var organizing = false
 
     private var entry: Entry { editor.entry }
     private var margin: CGFloat { space.canvasOpen ? 44 : 18 }
@@ -38,7 +39,12 @@ struct EditorView: View {
                 HStack {
                     Button(editor.preview ? "编辑" : "预览") { editor.preview.toggle() }.buttonStyle(.plain)
                         .foregroundStyle(Color.sea)
-                    Text("Markdown").foregroundStyle(.tertiary)
+                    Button { organizing = true } label: {
+                        Label(editor.isIdea ? "标签" : "任务计划", systemImage: "tag")
+                    }.buttonStyle(.plain).foregroundStyle(Color.sea)
+                        .popover(isPresented: $organizing) {
+                            PlanningForm(entry) { editor.organize(priority: $0, tags: $1, today: $2) }
+                        }
                     Spacer()
                     if let error = editor.saveError {
                         Button("保存失败，重试") { editor.flush() }.buttonStyle(.plain).foregroundStyle(.red).help(error)
@@ -47,6 +53,7 @@ struct EditorView: View {
                         Text(editor.dirty ? "保存中" : editor.savedRevision == 0 ? "自动保存" : entry.state.isDraft ? "草稿已保存" : "已保存")
                     }
                 }.font(.system(size: 11)).foregroundStyle(.secondary)
+                EntryBadges(entry: entry)
                 if let error = editor.saveError {
                     Text(error).foregroundStyle(.red).font(.caption).lineLimit(3).textSelection(.enabled)
                 }

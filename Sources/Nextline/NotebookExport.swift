@@ -16,6 +16,9 @@ struct NotebookExport: Codable, Sendable {
         for entry in entries {
             text += "\n## \(entry.displayTitle.replacingOccurrences(of: "\n", with: " "))\n\n"
             text += "\(entry.state.rawValue)\(entry.archived ? " · 已归档" : "") · \(entry.updated.ISO8601Format())\n"
+            if let priority = entry.priority { text += "\n优先级 · \(priority.rawValue)\n" }
+            if let day = entry.plannedDay { text += "\n计划日期 · \(day.formatted(date: .numeric, time: .omitted))\n" }
+            if !entry.tagLine.isEmpty { text += "\n\(entry.tagLine)\n" }
             if !entry.body.isEmpty { text += "\n\(entry.body)\n" }
             if !entry.acceptance.isEmpty {
                 text += "\n### 验收条件\n\n"
