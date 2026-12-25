@@ -28,7 +28,7 @@ struct OverviewQuery: Equatable {
     }
 
     @concurrent func results(_ records: [Entry], archived: Set<UUID>) async throws -> [Entry] {
-        let terms = text.trimmed
+        let terms = text.split(whereSeparator: \.isWhitespace).map(String.init)
         let today = mode == .today
         let calendar = Calendar.current
         let matches = try records.filter { item in
@@ -47,7 +47,9 @@ struct OverviewQuery: Equatable {
                 default: return false
                 }
             } else if let page, item.state.isIdea != (page == .ideas) { return false }
-            return item.matches(terms)
+            guard !terms.isEmpty else { return true }
+            let contents = item.searchable
+            return terms.allSatisfy { contents.localizedCaseInsensitiveContains($0) }
         }
         return matches.sorted { a, b in
             if today {

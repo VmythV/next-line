@@ -175,6 +175,28 @@ private func execute(_ sql: String, at root: URL) throws {
     }
 }
 
+@Test @MainActor func notebookKeepsPhraseMatchingWhileGlobalSearchCombinesTerms() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try Storage(directory: directory)
+    let project = Project(directory: directory)
+    try store.save(project)
+    let tasks = [1, 11].map { number in
+        var entry = Entry(project: project.id, state: .todo, title: "交付")
+        entry.tags = ["QA"]
+        entry.acceptance = [.init(text: "精确验收 \(number) 项")]
+        return entry
+    }
+    try store.save(tasks)
+    let space = try Space(project: project, store: store)
+    space.notebook.query = "精确验收 1 项"
+    #expect(space.sections()[.todo]?.map(\.id) == [tasks[0].id])
+    space.notebook.query = "#qa"
+    #expect(space.sections()[.todo]?.count == 2)
+    let query = OverviewQuery(mode: .search, text: "#qa 交付 11")
+    #expect(try await query.results(tasks, archived: []).map(\.id) == [tasks[1].id])
+}
+
 @Test @MainActor func notebookRestoresPageAndFiltersAfterImport() throws {
     try withDatabase { store, project in
         let idea = Entry(project: project.id, state: .idea, title: "导出")

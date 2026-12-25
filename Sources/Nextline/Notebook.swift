@@ -35,7 +35,7 @@ extension Space {
                 && (!item.state.isDraft || item.hasContent)
                 && (options.filter == nil || item.state == options.filter)
                 && (options.priority == nil || item.priorityLevel == options.priority)
-                && item.matches(options.query)
+                && (options.query.isEmpty || item.searchable.localizedCaseInsensitiveContains(options.query))
         }
         return Dictionary(grouping: matching, by: \.state).mapValues { rows in
             rows.sorted {

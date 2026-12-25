@@ -14,12 +14,6 @@ extension Entry {
         }
     }
 
-    func matches(_ query: String) -> Bool {
-        guard !query.isEmpty else { return true }
-        let contents = searchable
-        return query.split(whereSeparator: \.isWhitespace).allSatisfy { contents.localizedCaseInsensitiveContains(String($0)) }
-    }
-
     var priorityLevel: Priority { priority ?? .normal }
 
     var tagLine: String {
