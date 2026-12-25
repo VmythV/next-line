@@ -4,6 +4,7 @@ struct ProjectList: View {
     @Bindable var workspace: Workspace
     @FocusState private var focused: Bool
     @AppStorage("useMetal") private var metal = false
+    @ViewState private var editingPrompt = false
 
     private var projects: [Space] {
         workspace.spaces.filter { item in
@@ -68,6 +69,7 @@ struct ProjectList: View {
                     ThemePicker(theme: $workspace.theme)
                     Divider()
                     Toggle("新终端启用 Metal 绘制", isOn: $metal)
+                    Button("当前项目的拆解提示词…") { editingPrompt = true }
                     Divider()
                     Button(workspace.backingUp ? "正在备份…" : "立即备份所有项目") { workspace.backup(manual: true) }
                         .disabled(workspace.backingUp)
@@ -82,6 +84,7 @@ struct ProjectList: View {
         }
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.26))
         .onChange(of: workspace.focusSearch) { focused = true }
+        .sheet(isPresented: $editingPrompt) { PromptTemplateView(space: workspace.selected) }
     }
 
     private func row(_ item: Space) -> some View {

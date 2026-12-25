@@ -11,6 +11,7 @@ struct Project: Codable, Identifiable, Equatable, Sendable {
     var page: Page = .tasks
     var taskList: NotebookState?
     var ideaList: NotebookState?
+    var promptTemplate: String?
     var includedRepos: [String] = []
     var ignoredRepos: [String] = []
     var gitDrafts: [String: String] = [:]

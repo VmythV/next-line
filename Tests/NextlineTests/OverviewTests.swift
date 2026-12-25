@@ -91,3 +91,27 @@ import Testing
     fresh.reveal(child)
     #expect(fresh.selected.editor?.entry == child)
 }
+
+@Test @MainActor func customPromptIsScopedRedactedAndSinglePass() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try Storage(directory: folder)
+    let project = Project(directory: folder)
+    try store.save(project)
+    let space = try Space(project: project, store: store)
+    let template = "只给出 Markdown\n{{项目}} · {{类型}} · {{标题}}\n{{正文}}\n{{验收条件}}"
+    try space.saveTemplate(template)
+    #expect(try store.projects().first?.promptTemplate == template)
+    #expect(throws: UserError.self) { try space.saveTemplate("只写 {{标题}}") }
+    #expect(space.project.promptTemplate == template)
+    var entry = Entry(project: project.id, state: .todo, title: "标题 {{正文}}", body: "只出现一次 \(project.path)")
+    entry.acceptance = [.init(text: "路径不外泄")]
+    let text = PromptTemplate.render(template, project: space.project, entry: entry)
+    #expect(text.contains("任务 · 标题 {{正文}}"))
+    #expect(text.components(separatedBy: "只出现一次").count == 2)
+    #expect(text.contains("- 路径不外泄") && !text.contains(project.path))
+    let other = Project(directory: folder.appendingPathComponent("另一个项目"))
+    #expect(other.promptTemplate == nil)
+    try space.saveTemplate(PromptTemplate.standard)
+    #expect(try store.projects().first?.promptTemplate == nil)
+}
