@@ -25,7 +25,7 @@ final class GitWindow: NSWindow, NSWindowDelegate {
         title = "Git · \(space.project.name)"
         if focus {
             makeKeyAndOrderFront(nil)
-            space.git.focusRequest += 1
+            space.git.focusRequested = true
         } else { orderFront(nil) }
     }
 
@@ -77,7 +77,7 @@ extension Workspace {
         gitFloating = floating
         selected.git.enlarged = selected.needsEditorHeight()
         UserDefaults.standard.set(floating, forKey: "gitFloating")
-        selected.git.focusOnOpen = true
+        selected.git.focusRequested = true
         if floating {
             showGitWindow(focus: true)
         } else {
@@ -95,7 +95,7 @@ extension Workspace {
             showGitWindow(focus: true)
         } else {
             git.previousFocus = window?.firstResponder as? NSView
-            git.focusRequest += 1
+            git.focusRequested = true
         }
     }
 }
@@ -124,10 +124,12 @@ extension Space {
         if project.gitVisible {
             git.enlarged = needsEditorHeight()
             git.previousFocus = deck.window?.firstResponder as? NSView
-            git.focusOnOpen = true
+            git.focusRequested = true
             workspace?.showGitWindow(focus: true)
         } else {
-            git.setVisible(false)
+            // A quick reopen can keep the same GitTool alive. Release its preview on disappearance.
+            git.enlarged = false
+            git.focusRequested = false
             if workspace?.gitFloating == true {
                 workspace?.gitWindow?.hide()
                 workspace?.window?.makeKeyAndOrderFront(nil)

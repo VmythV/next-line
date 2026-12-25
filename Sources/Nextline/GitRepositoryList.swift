@@ -41,8 +41,10 @@ struct GitRepositoryList: View {
                     .textFieldStyle(.plain).focused($searching).onSubmit { focusList() }
                     .onExitCommand { git.view.query = ""; focusList() }
                 if !git.view.query.isEmpty {
-                    Button { git.view.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清除搜索")
+                    Glyph("xmark.circle.fill", "清除搜索", size: 12) {
+                        git.view.query = ""
+                        searching = true
+                    }.foregroundStyle(.secondary)
                 }
             }.padding(.horizontal, 7).frame(height: 26)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6)).padding(7)
@@ -50,7 +52,9 @@ struct GitRepositoryList: View {
                 HStack {
                     Text(git.view.filter.rawValue + " · \(sections.count)").foregroundStyle(Color.sea)
                     Spacer()
-                    Button("清除筛选") { git.clearFilters() }.buttonStyle(.link)
+                    if !sections.isEmpty {
+                        Button("清除筛选") { git.clearFilters() }.buttonStyle(.plain).foregroundStyle(Color.sea)
+                    }
                 }.font(.caption).padding(.horizontal, 10).padding(.bottom, 6)
             }
             Divider()

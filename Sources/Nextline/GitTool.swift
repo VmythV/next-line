@@ -98,20 +98,23 @@ struct GitTool: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let sections = git.listing(in: space.project)
+                let hasFiles = sections.contains { !$0.files.isEmpty }
                 HSplitView {
                     if !git.enlarged || git.currentPath == nil {
                         GitRepositoryList(space: space, sections: sections) { focused = true }
                             .frame(minWidth: 172, idealWidth: 209, maxWidth: 235)
-                        GitFileList(space: space, sections: sections) { focused = true }
-                            .frame(minWidth: 145, idealWidth: 214, maxWidth: 269)
+                        if hasFiles {
+                            GitFileList(space: space, sections: sections) { focused = true }
+                                .frame(minWidth: 145, idealWidth: 214, maxWidth: 269)
+                        }
                     }
                     if let repo = git.activeRepo {
                         if !sections.contains(where: { section in
                             section.id == repo.id && (git.currentPath == nil || section.files.contains { $0.path == git.currentPath })
                         }) {
                             VStack(spacing: 8) {
-                                Text(sections.isEmpty ? "没有匹配的仓库" : "选择仓库或文件查看改动").foregroundStyle(.secondary)
-                                Button("显示全部") { git.clearFilters() }.buttonStyle(.link)
+                                Text(sections.isEmpty ? "没有匹配的仓库或文件" : "选择仓库或文件查看改动").foregroundStyle(.secondary)
+                                Button("清除筛选") { git.clearFilters() }.buttonStyle(.plain).foregroundStyle(Color.sea)
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else if let failure = repo.failure {
                             VStack(spacing: 9) {
@@ -128,8 +131,19 @@ struct GitTool: View {
                                     .buttonStyle(.borderedProminent).disabled(git.busy)
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else if git.currentPath == nil {
-                            Text(repo.dirty ? "选择文件查看差异" : "工作树干净")
-                                .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                            if hasFiles {
+                                Text("选择文件查看差异").foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                VStack(spacing: 8) {
+                                    Label("工作树干净", systemImage: "checkmark.circle")
+                                        .foregroundStyle(Color.sea).fontWeight(.medium)
+                                    if !repo.head.isEmpty && repo.head != "(initial)" {
+                                        Button("查看提交历史") { git.openBrowser(.history, repo: repo) }
+                                            .controlSize(.small).disabled(git.busy)
+                                    }
+                                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
                         } else if let change = git.selectedChange, let diff = git.displayedDiff {
                             let unstage = git.staged
                             DiffView(space: space, path: change.path, diff: diff, unstage: unstage, busy: git.busy) { line in
@@ -147,14 +161,15 @@ struct GitTool: View {
             }
         }.font(.system(size: 12)).background(Color.panel)
         .focusable().focused($focused).focusEffectDisabled()
-        .onAppear {
-            git.setVisible(true)
-            if git.focusOnOpen { focused = true; git.focusOnOpen = false }
-        }
+        .onAppear { git.setVisible(true) }
         .onDisappear {
             if !space.project.gitVisible || space.workspace?.gitFloating == floating { git.setVisible(false) }
         }
-        .onChange(of: git.focusRequest) { focused = true }
+        .onChange(of: git.focusRequested, initial: true) {
+            guard git.focusRequested, space.workspace?.gitFloating == floating else { return }
+            git.focusRequested = false
+            focused = true
+        }
         .onChange(of: git.view) { space.project.gitView = git.view }
         .onChange(of: focused) { git.focused = focused }
         .sheet(isPresented: $git.managing) { RepositoryManager(space: space) }

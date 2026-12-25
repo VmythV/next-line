@@ -54,7 +54,7 @@ enum AppTheme: String {
         didSet { selected.workspace = self }
     }
     var showArchive = false
-    var overview: OverviewMode?
+    var overview: OverviewQuery?
     var backingUp = false
     @ObservationIgnored var lastBackup: Date?
     var sidebarHidden = false
@@ -216,12 +216,12 @@ enum AppTheme: String {
         _ = space.flush()
     }
 
-    func newRecord(_ state: Entry.State) {
+    func newRecord(_ state: Entry.State, from overview: OverviewQuery? = nil) {
         if gitFloating { window?.makeKeyAndOrderFront(nil) }
         focusMode = false
         inspectorHidden = false
         selected.git.enlarged = false
-        selected.begin(state)
+        selected.begin(state, from: overview)
     }
 
     func showInspector() {
@@ -254,7 +254,7 @@ enum AppTheme: String {
     }
 
     func collapseInspector() {
-        if !inspectorHidden && !selected.closeEditor() { return }
+        if !inspectorHidden && !selected.closeEditor(refocus: false) { return }
         inspectorHidden.toggle()
         selected.focusTerminal()
     }
@@ -298,6 +298,7 @@ enum AppTheme: String {
     var batches: [ImportBatch]
     var editor: Editor?
     var groupPreview: Entry?
+    var overviewOrigin: OverviewQuery?
     var expanded = false
     var canvasOpen: Bool { expanded && editor != nil }
     var focusInspector = 0

@@ -26,6 +26,11 @@ import Testing
     #expect(hits.first?.id == high.id)
     #expect(hits.last?.id == done.id)
     #expect(Set(hits.map(\.id)) == [active.id, carried.id, high.id, done.id])
+    var archivedTodo = unscheduled
+    archivedTodo.archived = true
+    let available = OverviewQuery(mode: .choose, includeArchived: true, date: now)
+    let choices = try await available.results(data + [archivedTodo, Entry(project: inactive, state: .todo)], archived: [inactive])
+    #expect(choices == [unscheduled])
     high.organize(priority: .high, tags: [], today: false)
     #expect(try await query.results([high], archived: []).isEmpty)
     carried.organize(priority: .normal, tags: ["沿用"], today: true)
@@ -34,6 +39,29 @@ import Testing
     #expect(try await query.results([carried], archived: []).isEmpty)
     carried.togglePlan()
     #expect(carried.planned(on: now))
+}
+
+@Test @MainActor func todayDraftAndReopeningKeepThePlan() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try Storage(directory: root)
+    let workspace = try Workspace(store: store, home: root)
+    let space = workspace.selected
+    workspace.reveal(nil, from: OverviewQuery(mode: .today))
+    #expect(space.editor?.entry.planned(on: .now) == true)
+    #expect(!space.closeEditor(complete: true))
+    #expect(workspace.overview == nil)
+    try #require(space.closeEditor())
+    #expect(workspace.overview?.mode == .today)
+    #expect(try store.entries(in: space.id).isEmpty)
+
+    var ongoing = Entry(project: space.id, state: .doing, title: "临时任务")
+    ongoing.move(to: .done)
+    try store.save([ongoing])
+    space.accept(ongoing)
+    space.move(ongoing, to: .todo, keepToday: true)
+    let reopened = try #require(try store.entries(in: space.id).first)
+    #expect(reopened.completed == nil && reopened.planned(on: .now))
 }
 
 @Test func globalSearchMatchesAcrossFieldsAndRespectsArchive() async throws {
@@ -93,8 +121,8 @@ import Testing
     #expect(fresh.selected.notebook.priority == .high)
     #expect(fresh.selected.sections()[.todo]?.first == child)
     fresh.showOverview(.today)
-    #expect(fresh.overview == .today)
-    fresh.reveal(child)
+    #expect(fresh.overview?.mode == .today)
+    fresh.reveal(child, from: try #require(fresh.overview))
     #expect(fresh.selected.editor?.entry == child)
 }
 

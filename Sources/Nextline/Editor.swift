@@ -126,10 +126,13 @@ extension Space {
         } else { entries.append(entry) }
     }
 
-    func begin(_ state: Entry.State) {
+    func begin(_ state: Entry.State, from overview: OverviewQuery? = nil) {
         guard closeEditor(refocus: false), saveReview(close: true) else { return }
         switchPage(state.isIdea ? .ideas : .tasks)
-        editor = Editor(Entry(project: id, state: state == .todo ? .taskDraft : state), space: self)
+        var entry = Entry(project: id, state: state == .todo ? .taskDraft : state)
+        if state == .todo && overview?.mode == .today { entry.plannedDay = .now }
+        editor = Editor(entry, space: self)
+        overviewOrigin = overview
     }
 
     func edit(_ entry: Entry) {
@@ -148,7 +151,8 @@ extension Space {
         if editor.entry.hasContent { notebook.selected = editor.entry.id }
         expanded = false
         self.editor = nil
-        if refocus {
+        if !refocus { overviewOrigin = nil }
+        else if !resumeOverview() {
             if let previous = editor.previousFocus, let window = deck.window,
                previous.window === window, !previous.isHiddenOrHasHiddenAncestor {
                 window.makeFirstResponder(previous)
@@ -180,7 +184,7 @@ extension Space {
         } catch { message = error.localizedDescription; return false }
     }
 
-    func move(_ entry: Entry, to state: Entry.State) {
+    func move(_ entry: Entry, to state: Entry.State, keepToday: Bool = false) {
         guard !entry.archived, entry.projectID == id,
               (entry.state == .todo && (state == .doing || state == .done)) ||
               (entry.state == .doing && (state == .todo || state == .done)) ||
@@ -191,7 +195,10 @@ extension Space {
         }
         modify(entry) { task in
             task.move(to: state)
-            if state == .todo { task.rank = nextRank }
+            if state == .todo {
+                task.rank = nextRank
+                if keepToday && !task.planned(by: .now) { task.plannedDay = .now }
+            }
         }
     }
 

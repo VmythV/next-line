@@ -20,12 +20,14 @@ struct ProjectList: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("搜索项目", text: $workspace.projectFilter).textFieldStyle(.plain).focused($focused)
                 if !workspace.projectFilter.isEmpty {
-                    Button { workspace.projectFilter = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                    Glyph("xmark.circle.fill", "清空项目搜索", size: 12) {
+                        workspace.projectFilter = ""
+                        focused = true
+                    }.foregroundStyle(.secondary)
                 }
-            }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 30)
-                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
-                .padding(.horizontal, 12).padding(.top, 13)
+            }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 31)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
+                .padding(.horizontal, 12).padding(.top, 12)
             HStack(spacing: 8) {
                 Button { workspace.showOverview(.today) } label: {
                     Label("今天要做", systemImage: "sun.max").foregroundStyle(Color.sea)
@@ -40,14 +42,24 @@ struct ProjectList: View {
                 Spacer()
                 Glyph("plus", "添加项目  ⌘O") { workspace.chooseFolder() }
             }.padding(.leading, 16).padding(.trailing, 9).padding(.top, 12).padding(.bottom, 4)
+            let visible = projects
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    ForEach(projects) { item in row(item) }
-                    if projects.isEmpty {
-                        Text(workspace.projectFilter.isEmpty ? "暂无已归档项目" : "没有匹配的项目")
-                            .font(.callout).foregroundStyle(.secondary).padding(.top, 20)
-                    }
+                    ForEach(visible) { item in row(item, among: visible) }
                 }.padding(.horizontal, 9)
+            }.overlay {
+                if visible.isEmpty {
+                    VStack(spacing: 10) {
+                        Text(workspace.projectFilter.isEmpty ? "暂无已归档项目" : "没有匹配的项目")
+                            .font(.callout).foregroundStyle(.secondary)
+                        if !workspace.projectFilter.isEmpty {
+                            Button("清空搜索") {
+                                workspace.projectFilter = ""
+                                focused = true
+                            }.buttonStyle(.link)
+                        }
+                    }
+                }
             }
             if !workspace.showArchive {
                 Button { workspace.chooseFolder() } label: {
@@ -55,7 +67,7 @@ struct ProjectList: View {
                         .frame(maxWidth: .infinity, alignment: .leading).frame(height: 32).contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(.horizontal, 17).padding(.bottom, 6)
             }
-            Divider().padding(.horizontal, 12)
+            Divider()
             HStack(spacing: 10) {
                 Button {
                     workspace.showArchive.toggle()
@@ -80,17 +92,17 @@ struct ProjectList: View {
                     }
                 } label: { Image(systemName: "gearshape") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 20).help("偏好设置")
-            }.foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 44)
+            }.foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 35)
         }
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.26))
         .onChange(of: workspace.focusSearch) { focused = true }
         .sheet(isPresented: $editingPrompt) { PromptTemplateView(space: workspace.selected) }
     }
 
-    private func row(_ item: Space) -> some View {
+    private func row(_ item: Space, among visible: [Space]) -> some View {
         let project = item.project
         let active = item === workspace.selected
-        let duplicate = projects.contains { $0.id != item.id && $0.project.name == project.name }
+        let duplicate = visible.contains { $0.id != item.id && $0.project.name == project.name }
         return Button {
             if project.archived {
                 item.project.archived = false

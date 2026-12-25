@@ -119,8 +119,11 @@ struct Notebook: View {
                 }
                 Glyph("plus", ideas ? "新建灵感  ⌘N" : "新建任务  ⇧⌘N") { space.begin(ideas ? .draft : .todo) }
             }
-            .padding(.leading, 18).padding(.trailing, 12).frame(height: 47)
+            .padding(.leading, 18).padding(.trailing, 12).frame(height: 40)
             Divider()
+            let sections = space.sections()
+            let pending = space.resultIDs == nil ? space.batches.filter { $0.result == nil } : []
+            let hasNotices = !pending.isEmpty || (space.resultIDs == nil && space.recentImport != nil)
             if let ids = space.resultIDs {
                 HStack {
                     Text("本次导入 · \(ids.count) 条").fontWeight(.medium)
@@ -129,38 +132,16 @@ struct Notebook: View {
                         .buttonStyle(.plain).foregroundStyle(Color.sea)
                 }.padding(.horizontal, 17).padding(.top, 14)
             } else {
-                search
-                if let ids = space.recentImport {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                        Text("已加入 \(ids.count) 条待办")
-                        Spacer()
-                        Button("查看") { space.showImported(ids) }
-                        Glyph("xmark", "关闭提示", size: 10) { space.recentImport = nil }
-                    }.font(.callout).foregroundStyle(Color.sea).padding(.leading, 18).padding(.trailing, 12).padding(.top, 8)
-                }
-                let pending = space.batches.filter { $0.result == nil }
-                if !pending.isEmpty {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(pending) { batch in
-                                Button { space.reviewing = batch } label: {
-                                    Label("\(batch.snapshot.displayTitle) · \(batch.items.count) 条待确认", systemImage: "tray.and.arrow.down")
-                                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(9)
-                                        .background(Color.sea.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                                }.buttonStyle(.plain).foregroundStyle(Color.sea).padding(.horizontal, 15).padding(.top, 10)
-                            }
-                        }
-                    }.frame(height: CGFloat(min(pending.count, 3)) * 46)
-                }
+                search(showReset: !sections.isEmpty)
             }
-            let sections = space.sections()
-            if sections.isEmpty {
+            if sections.isEmpty && !hasNotices {
                 empty
             } else {
                 ScrollViewReader { reader in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
+                            if hasNotices { notices(pending) }
+                            if sections.isEmpty { empty }
                             ForEach(states, id: \.self) { state in
                                 if let list = sections[state] {
                                     section(state, count: list.count)
@@ -172,7 +153,7 @@ struct Notebook: View {
                         }.padding(.horizontal, 15).padding(.bottom, 22)
                     }
                     .onAppear {
-                        if let selection = space.notebook.selected { reader.scrollTo(selection, anchor: .center) }
+                        if !hasNotices, let selection = space.notebook.selected { reader.scrollTo(selection, anchor: .center) }
                     }
                 }.id(space.resultIDs == nil ? space.page.rawValue : "本次导入")
             }
@@ -183,11 +164,13 @@ struct Notebook: View {
                 Spacer()
                 Text(ideas ? "⌘N  记录灵感" : "⇧⌘N  新建任务")
             }
-            .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 36)
+            .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 35)
         }
         .background(Color.panel)
         .onChange(of: space.focusInspector) { searching = true }
-        .sheet(item: $space.groupPreview) { item in RelatedTasks(space: space, item: item) }
+        .sheet(item: $space.groupPreview, onDismiss: { space.resumeOverview() }) { item in
+            RelatedTasks(space: space, item: item)
+        }
         .sheet(item: $organizing) { item in
             PlanningForm(item) { priority, tags, today in
                 _ = space.modify(item) { $0.organize(priority: priority, tags: tags, today: today) }
@@ -195,7 +178,7 @@ struct Notebook: View {
         }
     }
 
-    @ViewBuilder private var search: some View {
+    @ViewBuilder private func search(showReset: Bool) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(ideas ? "搜索灵感" : "搜索任务", text: $space.notebook.query).textFieldStyle(.plain).focused($searching)
@@ -204,17 +187,23 @@ struct Notebook: View {
                     guard matches.count == 1, let item = matches.first else { return }
                     if item.state == .group { space.groupPreview = item } else { space.edit(item) }
                 }
-            if !space.notebook.query.isEmpty { Glyph("xmark.circle.fill", "清空搜索", size: 12) { space.notebook.query = "" } }
+            if !space.notebook.query.isEmpty {
+                Glyph("xmark.circle.fill", "清空搜索", size: 12) {
+                    space.notebook.query = ""
+                    searching = true
+                }.foregroundStyle(.secondary)
+            }
         }
         .font(.system(size: 12)).padding(.horizontal, 9).frame(height: 31)
         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
-        .padding(.horizontal, 15).padding(.top, 14)
+        .padding(.horizontal, 15).padding(.top, 12)
         if space.notebook.archived || space.notebook.filter != nil || space.notebook.priority != nil {
             HStack {
-                Text(space.notebook.archived ? "已归档" : space.notebook.filter?.rawValue ?? "")
+                if space.notebook.archived { Text("已归档") }
+                else if let filter = space.notebook.filter { Text(filter.rawValue) }
                 if let priority = space.notebook.priority { Text("优先级 · " + priority.rawValue) }
                 Spacer()
-                Button("清除筛选") { space.clearFilters() }.buttonStyle(.plain).foregroundStyle(Color.sea)
+                if showReset { Button("清除筛选") { space.clearFilters() }.buttonStyle(.plain).foregroundStyle(Color.sea) }
             }.font(.caption).padding(.horizontal, 17).padding(.top, 10)
         }
     }
@@ -223,29 +212,48 @@ struct Notebook: View {
         let selected = page == space.page
         return Button { space.switchPage(page) } label: {
             Label(page.rawValue, systemImage: icon).font(.system(size: 13, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.sea : .secondary).frame(height: 47)
+                .foregroundStyle(selected ? Color.sea : .secondary).frame(height: 40)
                 .overlay(alignment: .bottom) { if selected { Color.sea.frame(height: 2) } }
         }.buttonStyle(.plain)
     }
 
-    private var empty: some View {
-        let filtered = space.notebook.filtered || space.resultIDs != nil
-        return VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: filtered ? "magnifyingglass" : ideas ? "lightbulb" : "checklist")
-                .font(.system(size: 29, weight: .regular)).foregroundStyle(Color.sea)
-                .frame(width: 58, height: 58).background(Color.sea.opacity(0.085), in: RoundedRectangle(cornerRadius: 17))
-            Text(filtered ? "没有匹配的记录" : ideas ? "记下第一个灵感" : "还没有任务").font(.system(size: 16, weight: .semibold))
-            Text(filtered ? "试试其他关键词或筛选条件" : ideas ? "先写一句话，随时展开继续写。" : "把下一步要做的事放在这里。")
-                .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button { if filtered { space.clearFilters() } else { space.begin(ideas ? .draft : .todo) } } label: {
-                Label(filtered ? "清除筛选" : ideas ? "记录灵感" : "新建任务", systemImage: filtered ? "xmark" : "plus")
-                    .font(.system(size: 13, weight: .medium)).padding(.horizontal, 16).frame(height: 31)
-                    .foregroundStyle(Color.panel).background(Color.sea, in: RoundedRectangle(cornerRadius: 8))
-            }.buttonStyle(.plain).padding(.top, 7)
-            Spacer()
-            Spacer().frame(height: 58)
-        }.frame(maxWidth: .infinity)
+    @ViewBuilder private func notices(_ pending: [ImportBatch]) -> some View {
+        if let ids = space.recentImport {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                Text("已加入 \(ids.count) 条待办")
+                Spacer()
+                Button("查看") { space.showImported(ids) }
+                Glyph("xmark", "关闭提示", size: 10) { space.recentImport = nil }
+            }.font(.callout).foregroundStyle(Color.sea).padding(.top, 8)
+        }
+        ForEach(pending) { batch in
+            Button { space.reviewing = batch } label: {
+                Label("\(batch.snapshot.displayTitle) · \(batch.items.count) 条待确认", systemImage: "tray.and.arrow.down")
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(9)
+                    .background(Color.sea.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(.plain).foregroundStyle(Color.sea).padding(.top, 10)
+        }
+    }
+
+    @ViewBuilder private var empty: some View {
+        if space.notebook.filtered || space.resultIDs != nil {
+            let archived = space.notebook.archived && space.notebook.query.isEmpty && space.notebook.priority == nil
+            EmptyState(symbol: archived ? "archivebox" : "magnifyingglass",
+                       title: archived ? "暂无已归档记录" : "没有匹配的记录",
+                       detail: archived ? "归档的记录会显示在这里。" : "试试其他关键词或筛选条件。") {
+                Button(archived ? "返回列表" : "清除筛选", systemImage: archived ? "arrow.left" : "xmark") {
+                    space.clearFilters()
+                }.buttonStyle(EmptyActionStyle())
+            }
+        } else {
+            EmptyState(symbol: ideas ? "lightbulb" : "checklist", title: ideas ? "记下第一个灵感" : "还没有任务",
+                       detail: ideas ? "先写一句话，随时展开继续写。" : "把下一步要做的事放在这里。") {
+                Button(ideas ? "记录灵感" : "新建任务", systemImage: "plus") {
+                    space.begin(ideas ? .draft : .todo)
+                }.buttonStyle(EmptyActionStyle())
+            }
+        }
     }
 
     private func section(_ state: Entry.State, count: Int) -> some View {

@@ -134,7 +134,6 @@ struct TaskGitLinks: View {
                     TextField(branches ? "分支名称" : "提交说明或编号", text: $query)
                 }
                 if let error { Text(error).foregroundStyle(.orange).lineLimit(2) }
-                if loading { ProgressView().controlSize(.small) }
                 List {
                     ForEach(choices, id: \.0.id) { link, title in
                         let added = links.contains { $0.id == link.id }
@@ -149,14 +148,21 @@ struct TaskGitLinks: View {
                     }
                     if more { Button("更多提交") { count += 60 } }
                 }.overlay {
-                    if choices.isEmpty && !loading && error == nil { Text("未找到匹配记录").foregroundStyle(.secondary) }
+                    if loading { ProgressView().controlSize(.small) }
+                    else if choices.isEmpty && error == nil {
+                        VStack(spacing: 8) {
+                            Text("未找到匹配记录").foregroundStyle(.secondary)
+                            if !query.isEmpty { Button("清空搜索") { query = "" } }
+                        }
+                    }
                 }
                 .task(id: [repo.draftKey, repo.head, query, String(branches), String(count)]) {
                     await load(repo)
                 }
             } else {
                 ContentUnavailableView("没有可用的仓库", systemImage: "folder",
-                    description: Text("可在当前项目的 Git 面板中管理仓库。"))
+                    description: Text(space.project.isHome ? "添加本地项目后可关联分支和提交。" : "可在当前项目的 Git 面板中管理仓库。"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.padding(20).frame(width: 638, height: 442)
     }

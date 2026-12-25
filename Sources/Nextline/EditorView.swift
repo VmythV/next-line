@@ -15,10 +15,11 @@ struct EditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
-                Glyph("chevron.left", "返回  Esc") {
+                Glyph("chevron.left", space.canvasOpen ? "收起画布  Esc" : "返回\(space.overviewOrigin?.mode.rawValue ?? "")  Esc") {
                     if space.canvasOpen { space.toggleCanvas() } else { space.closeEditor() }
                 }
                 Text(space.project.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                    .truncationMode(.middle).help(space.project.name)
                 Spacer(minLength: 2)
                 if editor.isIdea {
                     Button { space.toggleCanvas() } label: {
@@ -30,7 +31,8 @@ struct EditorView: View {
                 }
                 Button(editor.isNewTask ? "添加任务" : "完成记录") { space.closeEditor(complete: true) }
                     .buttonStyle(.borderedProminent).controlSize(.regular)
-            }.padding(.horizontal, 12).frame(height: 51)
+                    .help(editor.isNewTask ? "添加任务  ⌘↩" : "完成记录  ⌘↩")
+            }.padding(.horizontal, 12).frame(height: 40)
             Divider()
             VStack(alignment: .leading, spacing: 9) {
                 TextField(editor.isIdea ? "灵感标题（可选）" : "任务标题", text: editor.binding(\.title), axis: .vertical)

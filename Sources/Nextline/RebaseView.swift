@@ -20,6 +20,7 @@ struct RebaseView: View {
                 RebaseEditor(git: git, browser: browser, repo: repo, choices: choices, plan: plan)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .disabled(git.writing)
         .task(id: browser.refresh) {
             guard !git.writing else { return }

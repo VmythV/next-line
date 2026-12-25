@@ -52,6 +52,43 @@ struct Glyph: View {
     }
 }
 
+struct EmptyState<Actions: View>: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 27)).foregroundStyle(Color.sea)
+                    .frame(width: 54, height: 54)
+                    .background(Color.sea.opacity(0.085), in: RoundedRectangle(cornerRadius: 16))
+                    .accessibilityHidden(true)
+                Text(title).font(.system(size: 16, weight: .semibold))
+                Text(detail).font(.callout).foregroundStyle(.secondary)
+                actions().padding(.top, 6)
+            }.padding(.vertical, 14)
+            VStack(spacing: 8) {
+                Text(title).font(.headline)
+                actions()
+            }
+        }
+        .multilineTextAlignment(.center).padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct EmptyActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium)).padding(.horizontal, 16).frame(height: 31)
+            .foregroundStyle(Color.panel).background(Color.sea, in: RoundedRectangle(cornerRadius: 8))
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
 struct Grip: View {
     var horizontal = false
     var adjust: (CGFloat) -> Void
@@ -80,7 +117,7 @@ struct Grip: View {
 
 struct Workbench: View {
     @Bindable var workspace: Workspace
-    @ViewState private var destination: Entry?
+    @ViewState private var destination: OverviewDestination?
     @AppStorage("leftWidth") private var left = 214.0
     @AppStorage("rightWidth") private var right = 352.0
     @AppStorage("gitHeight") private var bottom = 284.0
@@ -122,7 +159,8 @@ struct Workbench: View {
                                     .id(editor.entry.id)
                             }
                         }
-                        .frame(height: space.gitCoversTerminal && !workspace.focusMode ? 0 : nil)
+                        .frame(minHeight: 0, maxHeight: space.gitCoversTerminal && !workspace.focusMode ? 0 : .infinity,
+                               alignment: .top)
                         .clipped()
                         if !workspace.focusMode {
                             if space.gitShowing(geometry.size.height) && !workspace.gitFloating {
@@ -150,9 +188,12 @@ struct Workbench: View {
         .tint(Color.sea)
         .transaction { if workspace.conservingPower { $0.disablesAnimations = true } }
         .sheet(item: $workspace.overview, onDismiss: {
-            if let destination { workspace.reveal(destination); self.destination = nil }
-        }) { mode in
-            Overview(workspace: workspace, mode: mode, destination: $destination)
+            if let destination {
+                self.destination = nil
+                workspace.reveal(destination.item, from: destination.query)
+            }
+        }) { query in
+            Overview(workspace: workspace, destination: $destination, query: query)
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             workspace.backup()
@@ -181,9 +222,11 @@ struct Workbench: View {
             Image(systemName: space.project.isHome ? "house" : "folder")
                 .foregroundStyle(.secondary)
             Text(space.project.name).font(.system(size: 13, weight: .semibold))
+                .truncationMode(.middle).help(space.project.name)
             if !space.project.isHome {
                 Text(space.project.directory.shortPath).font(.system(size: 11)).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
+                    .lineLimit(1).truncationMode(.middle).frame(minWidth: 110, alignment: .leading)
+                    .layoutPriority(-1).help(space.project.path)
             }
             Spacer()
             Button { workspace.newRecord(.draft) } label: {

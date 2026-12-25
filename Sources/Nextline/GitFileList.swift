@@ -34,10 +34,6 @@ struct GitFileList: View {
             }.onChange(of: git.selectedRowID, initial: true) {
                 if let id = git.selectedRowID { proxy.scrollTo(id) }
             }
-        }.overlay {
-            if sections.allSatisfy({ $0.files.isEmpty }) {
-                Text("没有匹配的改动").foregroundStyle(.secondary)
-            }
         }
     }
 

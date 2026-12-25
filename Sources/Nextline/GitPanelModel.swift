@@ -39,7 +39,7 @@ import Observation
     var busy: Bool { writing || batch?.phase == .loading }
     private static var writingDirectories = Set<URL>()
     var focused = false
-    var focusRequest = 0
+    var focusRequested = false
     var enlarged = false
     var sideBySide = false
     var ignoreWhitespace = false {
@@ -49,7 +49,6 @@ import Observation
             show(repo, change, staged: staged)
         }
     }
-    @ObservationIgnored var focusOnOpen = false
     @ObservationIgnored weak var previousFocus: NSView?
     var activeRepo: Repository? { repositories.first { $0.id == selectedID } ?? repositories.first }
     var selectedChange: Change? {

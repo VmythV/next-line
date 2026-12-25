@@ -49,8 +49,9 @@ extension Entry {
 
 struct EntryBadges: View {
     let entry: Entry
+    var showToday = true
     var body: some View {
-        let today = entry.state.isOpen && entry.planned(on: .now)
+        let today = showToday && (entry.state.isOpen || entry.state == .taskDraft) && entry.planned(on: .now)
         if today || entry.priorityLevel != .normal || !entry.tagLine.isEmpty || entry.gitLinks != nil {
             HStack(spacing: 7) {
                 if today { Label("今天", systemImage: "sun.max").foregroundStyle(Color.sea) }

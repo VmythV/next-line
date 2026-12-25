@@ -2,8 +2,13 @@ import SwiftUI
 import Testing
 @testable import Nextline
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["NEXTLINE_UI_TESTS"] == "1"))
-@MainActor func windowAndSessions() async throws {
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["NEXTLINE_UI_TESTS"] == "1"))
+@MainActor struct WindowTests {
+    @Test func overviewInteractions() async throws { try await runWindow(overview: true) }
+    @Test func windowAndSessions() async throws { try await runWindow(overview: false) }
+}
+
+@MainActor private func runWindow(overview: Bool) async throws {
     _ = NSApplication.shared
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("Nextline-\(UUID().uuidString)")
     let home = base.appendingPathComponent("测试 项目")
@@ -87,6 +92,10 @@ import Testing
     model.theme = .dark
     first.activate()
     try await Task.sleep(for: .milliseconds(650))
+    if overview {
+        try await exerciseOverview(model, window: window, project: other, capture: capture)
+        return
+    }
     try capture("home")
     let pane = try #require(first.currentPane)
     #expect(pane.running)
@@ -340,6 +349,11 @@ import Testing
     try capture("review-compact")
     model.toggleGitShortcut()
     try await waitForCondition { first.git.focused && first.gitCoversTerminal }
+    // Close and reopen before SwiftUI removes the docked view.
+    model.toggleGitShortcut()
+    #expect(!first.gitShowing())
+    model.toggleGitShortcut()
+    try await waitForCondition { first.git.focused && first.gitCoversTerminal && !first.git.focusRequested }
     model.toggleGitShortcut()
     try await waitForCondition { !first.gitShowing() && !first.gitCoversTerminal }
     window.setFrame(regularFrame, display: true)
@@ -409,6 +423,9 @@ import Testing
     try await waitForCondition { window.attachedSheet == nil && model.selected === first && first.editor?.entry.id == task.id }
     #expect(try store.entries(in: elsewhere.id).first { $0.id == unsaved.entry.id }?.body == unsaved.entry.body)
     #expect(first.closeEditor())
+    try await waitForCondition { (window.attachedSheet?.firstResponder as? NSTextView)?.string == "#Markdown 不覆盖" }
+    model.overview = nil
+    try await waitForCondition { window.attachedSheet == nil }
     #expect(first.flush())
     let saved = try store.projects().first
     #expect(saved?.tabs == first.project.tabs)
@@ -757,6 +774,11 @@ private func exerciseCommit(_ model: Workspace, window: NSWindow, capture: (Stri
     let change = try #require(repo.changes.first { $0.path == code.lastPathComponent })
     git.show(repo, change, staged: false)
     try await waitFor { git.displayedDiff?.hunks.count == 2 }
+    space.toggleGit()
+    space.toggleGit()
+    try await waitFor {
+        git.focused && !git.focusRequested && !space.terminalFocused && git.displayedDiff?.hunks.count == 2
+    }
     let diff = try #require(git.displayedDiff)
     git.sideBySide = true
     try await Task.sleep(for: .milliseconds(230))
@@ -776,7 +798,10 @@ private func exerciseCommit(_ model: Workspace, window: NSWindow, capture: (Stri
     try capture("git-changes")
     let renders = pane.terminal.diagnostics.renders
     model.theme = .dark
-    try await waitFor { pane.terminal.diagnostics.renders > renders }
+    try await waitFor {
+        pane.terminal.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua &&
+            pane.terminal.diagnostics.renders > renders
+    }
     #expect(pane.terminal.layer?.backgroundColor == pane.layer?.backgroundColor)
     try capture("git-dark")
     model.theme = .light
@@ -853,6 +878,7 @@ private func exerciseCommit(_ model: Workspace, window: NSWindow, capture: (Stri
     git.browser = nil
     try await waitFor { window.attachedSheet == nil }
     space.toggleGit()
+    try await waitFor { !git.focused && git.displayedDiff == nil }
 }
 
 @MainActor

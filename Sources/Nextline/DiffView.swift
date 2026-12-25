@@ -20,43 +20,27 @@ struct DiffView: View {
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
                 if space != nil || !diff.headers.isEmpty {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 3) {
                         if let space {
                             Glyph("chevron.left", "上一个文件", size: 11) { space.git.step(-1, in: space.project) }
                             Glyph("chevron.right", "下一个文件", size: 11) { space.git.step(1, in: space.project) }
                             Text(unstage ? "已暂存" : "工作区").font(.caption2).foregroundStyle(.secondary).fixedSize()
                             Text(path).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                                .frame(minWidth: 62, maxWidth: .infinity, alignment: .leading)
                                 .help("\(space.git.activeRepo?.id ?? "")\n\(path)")
-                        }
-                        Spacer(minLength: 0)
-                        if diff.headers.count > 1 {
-                            Glyph("arrow.up", "上一处差异", size: 11) { jump(-1, proxy) }.disabled(block == 0)
-                            Text("\(min(block + 1, diff.headers.count))/\(diff.headers.count)").monospacedDigit()
-                            Glyph("arrow.down", "下一处差异", size: 11) { jump(1, proxy) }.disabled(block + 1 >= diff.headers.count)
-                        }
-                        if let git = space?.git, git.selectedChange?.untracked != true {
-                            Button(diff.ignoringWhitespace ? "含空白" : "忽略空白") { git.ignoreWhitespace.toggle() }
-                                .controlSize(.small).help("忽略空白时只读，显示完整差异后可按块暂存")
-                                .foregroundStyle(diff.ignoringWhitespace ? Color.sea : .secondary)
-                                .accessibilityValue(diff.ignoringWhitespace ? "开启" : "关闭")
-                        }
-                        if canCompare {
-                            Glyph(split ? "rectangle" : "rectangle.split.2x1", split ? "行内差异" : "左右对照") {
-                                if let space { space.git.sideBySide.toggle() } else { compare.toggle() }
-                            }
-                        }
-                        if let space, !unstage, let repo = space.git.activeRepo, let change = space.git.selectedChange,
-                           change.canDiscard, change.path == path, !diff.ignoringWhitespace, !diff.data.isEmpty {
-                            Menu {
-                                Button("丢弃未暂存改动…", role: .destructive) {
-                                    let detail = "\(repo.id)\n\(repo.title) · \(path)\n\n将使用暂存区版本恢复这一个文件。未暂存改动无法撤销，已暂存的内容保持不变。"
-                                    if confirm("丢弃「\(path)」的未暂存改动？", detail, action: "丢弃未暂存改动") {
-                                        space.git.write(repo) { try await Git.discard(repo, change: change, preview: diff) }
-                                    }
+                        } else { Spacer(minLength: 0) }
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 5) {
+                                options(proxy)
+                                if let change = discardable { fileMenu { discard(change) }.disabled(busy) }
+                            }.labelStyle(.iconOnly).controlSize(.small)
+                            fileMenu {
+                                options(proxy)
+                                if let change = discardable {
+                                    Divider()
+                                    discard(change)
                                 }
-                            } label: { Image(systemName: "ellipsis.circle") }
-                                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24).disabled(busy)
-                                .accessibilityLabel("当前文件操作")
+                            }
                         }
                     }.padding(.horizontal, 6).frame(height: 30)
                     Divider()
@@ -79,6 +63,50 @@ struct DiffView: View {
             }
         }.frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: diff.headers) { block = 0 }
+    }
+
+    @ViewBuilder private func options(_ proxy: ScrollViewProxy) -> some View {
+        if diff.headers.count > 1 {
+            Button("上一处差异", systemImage: "arrow.up") { jump(-1, proxy) }
+                .disabled(block == 0).help("上一处差异")
+            Text("\(min(block + 1, diff.headers.count))/\(diff.headers.count)").monospacedDigit()
+            Button("下一处差异", systemImage: "arrow.down") { jump(1, proxy) }
+                .disabled(block + 1 >= diff.headers.count).help("下一处差异")
+        }
+        if let git = space?.git, git.selectedChange?.untracked != true {
+            Button(diff.ignoringWhitespace ? "含空白" : "忽略空白") { git.ignoreWhitespace.toggle() }
+                .help("忽略空白时只读，显示完整差异后可按块暂存")
+                .foregroundStyle(diff.ignoringWhitespace ? Color.sea : .secondary)
+                .accessibilityValue(diff.ignoringWhitespace ? "开启" : "关闭")
+        }
+        if canCompare {
+            Button(split ? "行内差异" : "左右对照", systemImage: split ? "rectangle" : "rectangle.split.2x1") {
+                if let space { space.git.sideBySide.toggle() } else { compare.toggle() }
+            }.help(split ? "行内差异" : "左右对照")
+        }
+    }
+
+    private func fileMenu<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Menu(content: content) { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24)
+            .help("当前文件操作").accessibilityLabel("当前文件操作")
+    }
+
+    private var discardable: Change? {
+        guard !unstage, let change = space?.git.selectedChange, change.canDiscard,
+              change.path == path, !diff.ignoringWhitespace, !diff.data.isEmpty else { return nil }
+        return change
+    }
+
+    @ViewBuilder private func discard(_ change: Change) -> some View {
+        if let space, let repo = space.git.activeRepo {
+            Button("丢弃未暂存改动…", role: .destructive) {
+                let detail = "\(repo.id)\n\(repo.title) · \(path)\n\n将使用暂存区版本恢复这一个文件。未暂存改动无法撤销，已暂存的内容保持不变。"
+                if confirm("丢弃「\(path)」的未暂存改动？", detail, action: "丢弃未暂存改动") {
+                    space.git.write(repo) { try await Git.discard(repo, change: change, preview: diff) }
+                }
+            }.disabled(busy)
+        }
     }
 
     private func jump(_ direction: Int, _ proxy: ScrollViewProxy) {
