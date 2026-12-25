@@ -37,8 +37,10 @@ struct GitBrowserView: View {
                 }.labelsHidden().frame(width: 152).accessibilityLabel("选择仓库")
                 Spacer()
                 Picker("Git 操作", selection: $browser.tab) {
-                    ForEach(GitBrowser.Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 390)
+                    ForEach(GitBrowser.Tab.allCases, id: \.self) { tab in
+                        Text(tab == .sync && frame.width < 950 ? "同步" : tab.rawValue).tag(tab).help(tab.rawValue)
+                    }
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 HStack(spacing: 10) {
                     if git.writing { ProgressView().controlSize(.small) }
@@ -71,8 +73,10 @@ struct GitBrowserView: View {
                 if history {
                     GitHistoryView(git: git, browser: browser, repo: repo, branches: branches ?? [])
                 } else if let repo, repo.worktree != nil {
-                    if browser.tab == .sync {
+                    if browser.tab == .sync || (browser.tab == .rebase && repo.rebasing) {
                         SyncView(space: space, browser: browser, repo: repo, branches: branches ?? [])
+                    } else if browser.tab == .rebase {
+                        RebaseView(git: git, browser: browser, repo: repo).id(repo.draftKey)
                     } else if browser.tab == .worktrees {
                         WorktreesView(space: space, browser: browser, repo: repo, branches: branches ?? []).id(repo.draftKey)
                     } else if browser.tab == .stash {
@@ -94,7 +98,7 @@ struct GitBrowserView: View {
                     Spacer()
                     if !history {
                         Button("查看改动") { git.browser = nil }
-                        if browser.tab == .branches || (browser.tab == .sync && repo?.merging != true) {
+                        if browser.tab == .branches || (browser.tab == .sync && repo?.merging != true && repo?.rebasing != true) {
                             Button("先搁置…") { browser.tab = .stash }
                         }
                     }
@@ -121,7 +125,7 @@ struct GitBrowserView: View {
                        sync.review?.upstream == nil ? nil : sync.review?.source.tip.oid]) {
                 branches = nil
                 branchError = nil
-                guard browser.tab != .stash, let repo, repo.worktree != nil else { return }
+                guard browser.tab != .stash, browser.tab != .rebase, let repo, repo.worktree != nil else { return }
                 do {
                     let result = try await Git.branches(repo)
                     if !Task.isCancelled { branches = result }

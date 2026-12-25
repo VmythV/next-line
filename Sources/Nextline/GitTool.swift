@@ -121,10 +121,10 @@ struct GitTool: View {
                                     Button("管理仓库…") { git.managing = true }.disabled(git.busy)
                                 }
                             }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else if git.selectedChange?.conflict == true || (git.currentPath == nil && (repo.merging || repo.changes.contains(where: \.conflict))) {
+                        } else if git.selectedChange?.conflict == true || (git.currentPath == nil && (repo.merging || repo.rebasing || repo.changes.contains(where: \.conflict))) {
                             VStack(spacing: 9) {
-                                Text(repo.merging ? "合并尚未完成" : "工作树存在冲突")
-                                Button("处理冲突与合并…") { git.openBrowser(.sync) }
+                                Text(repo.rebasing ? "变基尚未完成" : repo.merging ? "合并尚未完成" : "工作树存在冲突")
+                                Button(repo.rebasing ? "处理变基…" : "处理冲突与合并…") { git.openBrowser(repo.rebasing ? .rebase : .sync) }
                                     .buttonStyle(.borderedProminent).disabled(git.busy)
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else if git.currentPath == nil {

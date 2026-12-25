@@ -5,6 +5,7 @@ struct MergeSession: Sendable {
     let source: String?
     let index: Data
     let message: String
+    var rebase: RebaseProgress?
     var conflicts: [Change] { repo.changes.filter(\.conflict) }
     var canContinue: Bool { source != nil && conflicts.isEmpty }
 }
@@ -24,8 +25,9 @@ extension Git {
     static func mergeSession(_ repo: Repository) async throws -> MergeSession {
         let current = try await checked(repo)
         let source = try mergeHead(current)
-        try checkOperation(current, allowingMerge: source != nil)
-        guard current.merging == (source != nil), source != nil || current.changes.contains(where: \.conflict) else {
+        let rebase = try rebaseProgress(current)
+        try checkOperation(current, allowingMerge: source != nil, allowingRebase: rebase != nil)
+        guard current.merging == (source != nil), source != nil || rebase != nil || current.changes.contains(where: \.conflict) else {
             throw UserError("合并或冲突状态已改变，请重新检查工作树。")
         }
         let index = try await entries(current)
@@ -41,13 +43,14 @@ extension Git {
             }
             if message.isEmpty { message = "Merge \(source.prefix(8)) into \(current.branch)" }
         }
-        return MergeSession(repo: current, source: source, index: index, message: message)
+        return MergeSession(repo: current, source: source, index: index, message: message, rebase: rebase)
     }
 
     static func validateSession(_ session: MergeSession) async throws {
         let current = try await checked(session.repo)
-        try checkOperation(current, allowingMerge: session.source != nil)
-        guard try mergeHead(current) == session.source, current.changes == session.repo.changes,
+        try checkOperation(current, allowingMerge: session.source != nil, allowingRebase: session.rebase != nil)
+        guard try rebaseProgress(current) == session.rebase, try mergeHead(current) == session.source,
+              current.changes == session.repo.changes,
               try await entries(current) == session.index else {
             throw UserError("合并状态或暂存区已变化，请刷新后重新核对。")
         }

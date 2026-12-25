@@ -59,9 +59,10 @@ struct ConflictView: View {
                     version(block != nil && block?.base == nil ? "基准 · 全文" : "基准", block?.base ?? conflict.base,
                             color: .secondary, context: block?.base == nil ? nil : context)
                     Divider()
-                    version("当前 · \(repo.title)", block?.local ?? conflict.local, color: .sea, context: context)
+                    version(conflict.session.rebase == nil ? "当前 · \(repo.title)" : "当前 · 已重放的版本",
+                            block?.local ?? conflict.local, color: .sea, context: context)
                     Divider()
-                    version("来源 · \(conflict.session.source.map { String($0.prefix(8)) } ?? "传入改动")",
+                    version(conflict.session.rebase == nil ? "来源 · \(conflict.session.source.map { String($0.prefix(8)) } ?? "传入改动")" : "来源 · 正在重放的提交",
                             block?.incoming ?? conflict.incoming, color: .blue, context: context)
                 }.frame(height: bounds.size.height * 0.41)
                 VStack(spacing: 0) {
@@ -92,7 +93,7 @@ struct ConflictView: View {
                 Spacer()
                 if git.writing { ProgressView().controlSize(.small) }
                 Button("取消") {
-                    if !edited || confirm("放弃本次冲突编辑？", "已选内容和尚未写入的手动修改将丢失，合并仍会保留。", action: "放弃编辑") {
+                    if !edited || confirm("放弃本次冲突编辑？", "已选内容和尚未写入的手动修改将丢失，磁盘上的冲突仍会保留。", action: "放弃编辑") {
                         browser.sync.editing = nil
                     }
                 }.keyboardShortcut(.cancelAction)

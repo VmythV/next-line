@@ -17,7 +17,7 @@ import Observation
         problem = nil
         upstream = nil
         review = nil
-        let pending = repo.merging || repo.changes.contains(where: \.conflict)
+        let pending = repo.merging || repo.rebasing || repo.changes.contains(where: \.conflict)
         if !pending { session = nil }
         do {
             if pending {
@@ -68,8 +68,9 @@ import Observation
         problem = nil
         do {
             let draft = try await Git.conflict(session, file: file)
-            guard editing == nil, git.browser === browser, browser.tab == .sync, git.activeRepo?.id == session.repo.id,
+            guard editing == nil, git.browser === browser, [.sync, .rebase].contains(browser.tab), git.activeRepo?.id == session.repo.id,
                   self.session?.index == session.index, !git.busy else { return }
+            git.problem = nil
             editing = draft
         } catch { problem = error.localizedDescription }
     }

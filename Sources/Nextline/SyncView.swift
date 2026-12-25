@@ -7,7 +7,7 @@ struct SyncView: View {
     let branches: [GitBranch]
     private var git: GitPanelModel { space.git }
     private var sync: GitSync { browser.sync }
-    private var pending: Bool { repo.merging || repo.changes.contains(where: \.conflict) }
+    private var pending: Bool { repo.merging || repo.rebasing || repo.changes.contains(where: \.conflict) }
     private struct Request: Equatable {
         let key: String
         let changes: [Change]
@@ -17,7 +17,7 @@ struct SyncView: View {
     }
 
     var body: some View {
-        let request = Request(key: repo.draftKey + repo.head + repo.upstream, changes: repo.changes,
+        let request = Request(key: repo.draftKey + repo.head + repo.upstream + String(repo.rebasing), changes: repo.changes,
                               merging: repo.merging, ref: sync.ref, refresh: browser.refresh)
         VStack(spacing: 0) {
             if !pending {
@@ -141,7 +141,10 @@ private struct MergeProgress: View {
             session.conflicts.first { $0.path == git.currentPath } ?? files.first
         VStack(spacing: 0) {
             HStack {
-                if let source = session.source {
+                if let progress = session.rebase {
+                    Text("变基 · \(progress.plan.branch) · 第 \(progress.processed)/\(progress.plan.steps.count) 条")
+                        .fontWeight(.semibold).lineLimit(1)
+                } else if let source = session.source {
                     Label("合并中 · \(source.prefix(8)) → \(session.repo.title)", systemImage: "arrow.triangle.merge")
                         .fontWeight(.semibold).lineLimit(1)
                 } else { Text("解决工作树冲突").fontWeight(.semibold) }
@@ -182,10 +185,33 @@ private struct MergeProgress: View {
                     }
                 }
             } else {
-                Text("合并结果与当前提交的文件内容相同").foregroundStyle(.secondary)
+                Text(session.rebase == nil ? "合并结果与当前提交的文件内容相同" : "没有已暂存的改动，请核对当前提交是否需要跳过。").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if session.source != nil { footer }
+            if let progress = session.rebase {
+                Divider()
+                HStack {
+                    Text(progress.plan.steps[progress.processed - 1].subject).lineLimit(1)
+                    Spacer()
+                    Button("中止变基…", role: .destructive) { advance(.abort) }
+                    Button("跳过当前提交…") { advance(.skip) }
+                    Button("继续变基…") { advance(.resume) }
+                        .buttonStyle(.borderedProminent).disabled(!session.conflicts.isEmpty)
+                }.padding(12).disabled(git.writing)
+            }
+        }
+    }
+
+    private func advance(_ command: RebaseCommand) {
+        let warning = switch command {
+        case .resume: "确认已核对暂存区和冲突结果，继续执行余下的变基计划。"
+        case .skip: "将丢弃当前提交的改动和正在处理的冲突结果，继续执行余下的计划。"
+        case .abort: "将返回变基前的分支与提交，变基期间的冲突解决和手动修改可能丢失。"
+        }
+        guard confirm("\(command.title)？", "\(session.repo.id)\n\(warning)", action: command.title) else { return }
+        browser.perform(git, repo: session.repo, note: command == .abort ? "已中止变基" : "变基已完成，请核对历史") {
+            try await Git.advanceRebase(session, command)
         }
     }
 

@@ -350,6 +350,7 @@ import Testing
     try await exerciseCommit(model, window: window, capture: capture)
     try await exerciseMultipleRepositories(model, at: base.appendingPathComponent("NoteKit"), window: window, capture: capture)
     try await exerciseSync(model, at: base.appendingPathComponent("NoteKit Sync"), window: window, capture: capture)
+    try await exerciseRebase(model, at: base.appendingPathComponent("NoteKit Rebase"), window: window, capture: capture)
     model.select(first)
     let pending = try #require(store.batches(in: first.id).first)
     #expect(pending.items.filter(\.selected).map(\.title) == ["写入 Markdown"])

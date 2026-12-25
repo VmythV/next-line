@@ -65,7 +65,11 @@ extension Git {
         let tree = String(decoding: fields[1], as: UTF8.self)
         let paths = try await run(root, ["diff-tree", "-r", "--no-commit-id", "--no-renames", "--name-only",
                                          "--diff-filter=A", "-z", review.local.oid, tree, "--"])
-        for entry in paths.split(separator: 0) {
+        try protectLocalFiles(paths.split(separator: 0), in: root, action: "合并")
+    }
+
+    static func protectLocalFiles(_ paths: [Data], in root: URL, action: String) throws {
+        for entry in paths {
             guard let path = String(data: entry, encoding: .utf8) else { throw UserError("无法核对非 UTF-8 文件名。") }
             let parts = path.split(separator: "/")
             var url = root
@@ -74,10 +78,10 @@ extension Git {
                 var info = stat()
                 if lstat(url.path, &info) == 0 {
                     guard index < parts.count - 1, info.st_mode & S_IFMT == S_IFDIR else {
-                        throw UserError("合并可能覆盖本地文件「\(path)」，已中止。请先移走或备份该文件。")
+                        throw UserError("\(action)可能覆盖本地文件「\(path)」，已中止。请先移走或备份该文件。")
                     }
                 } else if errno == ENOENT { break }
-                else { throw UserError("无法检查本地路径「\(path)」，未合并。") }
+                else { throw UserError("无法检查本地路径「\(path)」，未\(action)。") }
             }
         }
     }

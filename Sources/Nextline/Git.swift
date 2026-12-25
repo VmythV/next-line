@@ -39,6 +39,7 @@ struct Repository: Identifiable, Equatable, Sendable {
     var behind = 0
     var trackingKnown = false
     var merging = false
+    var rebasing = false
     var uninitializedModules: [String] = []
     var changes: [Change] = []
     var worktree: Worktree?
@@ -182,7 +183,8 @@ enum Git {
     }
 
     static func run(_ root: URL, _ args: [String], limit: Int = 32_000_000,
-                    input: Data? = nil, index: URL? = nil, endpoint: GitEndpoint? = nil) async throws -> Data {
+                    input: Data? = nil, index: URL? = nil, endpoint: GitEndpoint? = nil,
+                    rebase: RebaseEditors? = nil) async throws -> Data {
         try Task.checkCancellation()
         let process = Process()
         process.executableURL = executable
@@ -192,6 +194,7 @@ enum Git {
         for key in env.keys where key.hasPrefix("GIT_") { env.removeValue(forKey: key) }
         if let index { env["GIT_INDEX_FILE"] = index.path }
         endpoint?.pin(in: &env)
+        rebase?.configure(&env)
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["LC_ALL"] = "C"
         env["PATH"] = (env["PATH"] ?? "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
@@ -271,6 +274,7 @@ enum Git {
             var repo = try Repository.parse(data, at: root)
             repo.worktree = Worktree(gitDirectory: dirs[1], commonDirectory: dirs[2], identity: "\(device)-\(inode)")
             repo.merging = FileManager.default.fileExists(atPath: dirs[1].appendingPathComponent("MERGE_HEAD").path)
+            repo.rebasing = FileManager.default.fileExists(atPath: dirs[1].appendingPathComponent("rebase-merge/nextline.json").path)
             if FileManager.default.fileExists(atPath: root.appendingPathComponent(".gitmodules").path),
                let index = try? await entries(repo) {
                 repo.uninitializedModules = index.split(separator: 0).compactMap { record in

@@ -105,7 +105,8 @@ struct GitRepositoryList: View {
                         Image(systemName: "arrow.triangle.branch")
                         Text(repo.failure == nil ? repo.title : "读取失败").truncationMode(.middle)
                         Spacer(minLength: 0)
-                        if repo.merging { Text("合并中").foregroundStyle(.orange) }
+                        if repo.rebasing { Text("变基中").foregroundStyle(.orange) }
+                        else if repo.merging { Text("合并中").foregroundStyle(.orange) }
                         else if repo.trackingKnown { Text("↑\(repo.ahead) ↓\(repo.behind)").monospacedDigit().fixedSize() }
                     }.font(.caption).foregroundStyle(repo.failure == nil ? Color.sea : .red).contentShape(Rectangle())
                 }.buttonStyle(.plain).help(repo.failure ?? "管理分支 · \(repo.title)\n相对于 \(repo.upstreamLabel)")

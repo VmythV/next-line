@@ -24,9 +24,9 @@ extension Git {
         try await run(repo.root, ["ls-files", "--stage", "-z"], index: index)
     }
 
-    static func checkOperation(_ repo: Repository, allowingMerge: Bool = false) throws {
+    static func checkOperation(_ repo: Repository, allowingMerge: Bool = false, allowingRebase: Bool = false) throws {
         guard let tree = repo.worktree else { throw UserError("请刷新仓库后重试。") }
-        let markers = ["CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]
+        let markers = ["CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "sequencer"] + (allowingRebase ? [] : ["rebase-merge"])
         if markers.contains(where: { FileManager.default.fileExists(atPath: tree.gitDirectory.appendingPathComponent($0).path) }) {
             throw UserError("仓库有未完成的 Git 操作，请先在终端中处理。")
         }
