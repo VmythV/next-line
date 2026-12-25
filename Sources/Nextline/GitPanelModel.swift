@@ -109,6 +109,15 @@ import Observation
         watcher = RepoWatcher(Array(paths)) { [weak self] paths in self?.changed(paths) }
     }
 
+    func forgetWorktree(_ path: String) {
+        readers.removeValue(forKey: path)?.cancel()
+        dirty.remove(path)
+        selectedRepos.remove(path)
+        repositories.removeAll { $0.id == path }
+        if view.scope == path { view.scope = nil }
+        if watcher != nil { watchRepositories() }
+    }
+
     func pause() {
         scan?.cancel()
         refresh?.cancel()

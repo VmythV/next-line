@@ -131,11 +131,27 @@ final class ShellPane: NSView, LocalProcessTerminalViewDelegate {
         guard running, pid > 0, case let .success(.some(fd)) = terminal.process.duplicatePrimaryDescriptor() else { return nil }
         defer { close(fd) }
         guard tcgetpgrp(fd) == pid else { return nil }
+        let directory = workingDirectory(pid)
+        guard terminal.process.shellPid == pid, tcgetpgrp(fd) == pid else { return nil }
+        return directory
+    }
+
+    func usesDirectory(_ root: URL) -> Bool {
+        let pid = terminal.process.shellPid
+        guard running, pid > 0 else { return false }
+        if directory.inside(root) || workingDirectory(pid)?.inside(root) == true { return true }
+        guard case let .success(.some(fd)) = terminal.process.duplicatePrimaryDescriptor() else { return false }
+        defer { close(fd) }
+        let foreground = tcgetpgrp(fd)
+        return foreground > 0 && foreground != pid && workingDirectory(foreground)?.inside(root) == true
+    }
+
+    private func workingDirectory(_ pid: pid_t) -> URL? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout.size(ofValue: info))
         guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
         let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
-        guard terminal.process.shellPid == pid, tcgetpgrp(fd) == pid, Project.accessible(path) else { return nil }
+        guard Project.accessible(path) else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
     }
 

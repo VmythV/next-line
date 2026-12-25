@@ -132,7 +132,10 @@ import Testing
     for theme in [AppTheme.light, .dark] {
         let renders = pane.terminal.diagnostics.renders
         model.theme = theme
-        try await Task.sleep(for: .milliseconds(200))
+        try await waitForCondition {
+            pane.terminal.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == (theme == .dark ? .darkAqua : .aqua)
+                && pane.terminal.diagnostics.renders > renders
+        }
         try checkTheme(pane, dark: theme == .dark)
         #expect(pane.terminal.diagnostics.renders > renders)
         #expect(first.currentPane === pane)
@@ -881,6 +884,7 @@ private func exerciseMultipleRepositories(_ model: Workspace, at root: URL, wind
     let apiTab = try #require(space.tab)
     try await waitFor { space.currentPane?.currentDirectory?.path == api.id }
     let apiPane = try #require(space.currentPane)
+    #expect(space.usesDirectory(api.root))
     apiPane.terminal.send(txt: "pwd\r")
     try await waitFor { String(decoding: apiPane.terminal.getBufferAsData(), as: UTF8.self).contains("NoteKit/api") }
     #expect(git.activeRepo?.id == app.id && git.selectedRepos.isEmpty)
@@ -1075,6 +1079,26 @@ private func exerciseMultipleRepositories(_ model: Workspace, at root: URL, wind
     try await waitFor { window.attachedSheet != nil }
     try await Task.sleep(for: .milliseconds(450))
     try capture("git-branches")
+    browser.tab = .worktrees
+    let linked = root.appendingPathComponent("接口预览")
+    let choices = try await Git.branches(target)
+    let release = try #require(choices.first { $0.name == "release/v1" })
+    browser.perform(git, repo: target, note: "已创建工作树") {
+        _ = try await Git.addWorktree(target, to: linked, branch: release.name, existing: release)
+    }
+    try await settleBatch(git)
+    try #require(git.problem == nil)
+    let rows = try await Git.worktrees(target)
+    let preview = try #require(rows.first { $0.id == linked.path })
+    #expect(!space.usesDirectory(linked) && !space.usesDirectory(api.root) && space.usesDirectory(app.root))
+    try await Task.sleep(for: .milliseconds(400))
+    try capture("git-worktrees")
+    browser.perform(git, repo: target, note: "已移除工作树") {
+        try await Git.removeWorktree(target, row: preview)
+        git.forgetWorktree(preview.id)
+    }
+    try await settleBatch(git)
+    #expect(git.problem == nil && !FileManager.default.fileExists(atPath: linked.path))
     browser.showHistory("")
     try await waitFor { !browser.loading && browser.commits.count >= 9 }
     #expect(Set(browser.commits.map(\.repo.id)) == [api.id, app.id, docs.id])

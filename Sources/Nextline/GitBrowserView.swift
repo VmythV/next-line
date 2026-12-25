@@ -34,11 +34,11 @@ struct GitBrowserView: View {
                         let duplicate = git.repositories.contains { $0.id != item.id && space.project.repoName($0) == name }
                         Text(duplicate ? space.project.repoPath(item) : name).tag(item.id)
                     }
-                }.labelsHidden().frame(width: 180).accessibilityLabel("选择仓库")
+                }.labelsHidden().frame(width: 152).accessibilityLabel("选择仓库")
                 Spacer()
                 Picker("Git 操作", selection: $browser.tab) {
                     ForEach(GitBrowser.Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 302)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 390)
                 Spacer()
                 HStack(spacing: 10) {
                     if git.writing { ProgressView().controlSize(.small) }
@@ -49,7 +49,7 @@ struct GitBrowserView: View {
                         browser.refresh += 1
                     }
                     Button("关闭") { git.browser = nil }.keyboardShortcut(.cancelAction)
-                }.frame(width: 180, alignment: .trailing)
+                }.frame(width: 116, alignment: .trailing)
             }.disabled(git.writing).padding(.horizontal, 16).frame(height: 49)
             HStack(spacing: 10) {
                 if let repo {
@@ -73,6 +73,8 @@ struct GitBrowserView: View {
                 } else if let repo, repo.worktree != nil {
                     if browser.tab == .sync {
                         SyncView(space: space, browser: browser, repo: repo, branches: branches ?? [])
+                    } else if browser.tab == .worktrees {
+                        WorktreesView(space: space, browser: browser, repo: repo, branches: branches ?? []).id(repo.draftKey)
                     } else if browser.tab == .stash {
                         StashView(git: git, browser: browser, repo: repo).id(repo.draftKey)
                     } else if let branches {

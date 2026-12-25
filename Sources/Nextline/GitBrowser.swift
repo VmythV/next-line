@@ -4,6 +4,7 @@ import Observation
 @MainActor @Observable final class GitBrowser: Identifiable {
     enum Tab: String, CaseIterable {
         case branches = "分支", history = "历史", stash = "搁置", sync = "拉取与合并"
+        case worktrees = "工作树"
     }
 
     var tab: Tab

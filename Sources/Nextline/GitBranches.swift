@@ -48,6 +48,13 @@ extension Git {
         return current
     }
 
+    static func validateBranch(_ name: String, in repo: Repository) async throws {
+        guard !name.isEmpty, name != "HEAD", !name.hasPrefix("-"), !name.hasPrefix("refs/"), !name.contains("\0")
+        else { throw UserError("请检查分支名称。") }
+        do { _ = try await run(repo.root, ["check-ref-format", "refs/heads/" + name]) }
+        catch { throw UserError("分支名无效，请检查空格、斜线和特殊字符。") }
+    }
+
     static func switchBranch(_ repo: Repository, to target: BranchTarget) async throws {
         var args = ["switch", "--no-guess", "--no-recurse-submodules", "--no-overwrite-ignore"]
         let name: String
@@ -75,11 +82,9 @@ extension Git {
             source = branch
             args += ["--track=direct", "-c", name, branch.ref]
         }
-        guard !name.isEmpty, name != "HEAD", !name.hasPrefix("-"), !name.hasPrefix("refs/"), !name.contains("\0"),
-              expected == "(initial)" || ([40, 64].contains(expected.count) && expected.allSatisfy(\.isHexDigit))
+        guard expected == "(initial)" || ([40, 64].contains(expected.count) && expected.allSatisfy(\.isHexDigit))
         else { throw UserError("请检查分支名称和起始提交。") }
-        do { _ = try await run(repo.root, ["check-ref-format", "refs/heads/" + name]) }
-        catch { throw UserError("分支名无效，请检查空格、斜线和特殊字符。") }
+        try await validateBranch(name, in: repo)
         _ = try await editable(repo)
         if let source {
             guard source.tip.belongs(to: repo),
