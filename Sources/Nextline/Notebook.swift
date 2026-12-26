@@ -1,41 +1,63 @@
 import SwiftUI
 
+private extension NotebookState {
+    func includes(_ item: Entry) -> Bool {
+        item.archived == archived
+            && (filter == nil || item.state == filter)
+            && (priority == nil || item.priorityLevel == priority)
+            && (query.isEmpty || item.searchable.localizedCaseInsensitiveContains(query))
+    }
+
+    func hides(_ state: Entry.State) -> Bool {
+        query.isEmpty && collapsed.contains(state)
+    }
+}
+
 extension Space {
-    var page: Project.Page { resultIDs == nil ? project.page : .tasks }
+    var page: Project.Page { notebookResult?.page ?? project.page }
 
     var notebook: NotebookState {
-        get { resultIDs == nil ? (project.page == .ideas ? project.ideaList : project.taskList) ?? NotebookState() : NotebookState() }
+        get {
+            guard notebookResult == nil else { return NotebookState() }
+            return (project.page == .ideas ? project.ideaList : project.taskList) ?? NotebookState()
+        }
         set {
-            guard resultIDs == nil else { return }
+            guard notebookResult == nil else { return }
             if project.page == .ideas { project.ideaList = newValue } else { project.taskList = newValue }
         }
     }
 
     func switchPage(_ page: Project.Page) {
-        resultIDs = nil
+        notebookResult = nil
         project.page = page
     }
 
     func clearFilters() {
-        if resultIDs != nil { resultIDs = nil; return }
+        if notebookResult != nil { notebookResult = nil; return }
         notebook = NotebookState(collapsed: notebook.collapsed, selected: notebook.selected)
     }
 
     func showImported(_ ids: [UUID]) {
-        resultIDs = Set(ids)
+        notebookResult = (Set(ids), .tasks, "本次导入 · \(ids.count) 条")
         recentImport = nil
+    }
+
+    func revealNew(_ item: Entry, title: String) {
+        if notebook.includes(item) && !notebook.hides(item.state) {
+            notebook.selected = item.id
+        } else {
+            notebookResult = ([item.id], page, title)
+        }
     }
 
     func sections() -> [Entry.State: [Entry]] {
         let options = notebook
         let ideas = page == .ideas
+        let ids = notebookResult?.ids
         let matching = entries.filter { item in
-            if let resultIDs { return resultIDs.contains(item.id) && item.state != .replaced }
-            return item.state.isIdea == ideas && item.state != .replaced && item.archived == options.archived
-                && (!item.state.isDraft || item.hasContent)
-                && (options.filter == nil || item.state == options.filter)
-                && (options.priority == nil || item.priorityLevel == options.priority)
-                && (options.query.isEmpty || item.searchable.localizedCaseInsensitiveContains(options.query))
+            guard item.state != .replaced else { return false }
+            if let ids { return ids.contains(item.id) }
+            return item.state.isIdea == ideas && (!item.state.isDraft || item.hasContent) && options.includes(item)
         }
         return Dictionary(grouping: matching, by: \.state).mapValues { rows in
             rows.sorted {
@@ -78,7 +100,7 @@ struct Notebook: View {
     private var states: [Entry.State] { ideas ? [.draft, .idea, .decomposed] : [.taskDraft, .doing, .todo, .done, .group] }
 
     @ViewBuilder var body: some View {
-        if let source = space.importing {
+        if let source = space.importing?.source {
             ImportInput(space: space, source: source).id(source.id)
         } else if let batch = space.reviewing {
             // SwiftUI reads outgoing rows once more after switching projects or confirming.
@@ -98,7 +120,7 @@ struct Notebook: View {
                 page(.tasks, icon: "checkmark.circle")
                 page(.ideas, icon: "lightbulb")
                 Spacer(minLength: 0)
-                if space.resultIDs == nil {
+                if space.notebookResult == nil {
                     Menu {
                         Button("全部") { space.clearFilters() }
                         ForEach(states, id: \.self) { state in
@@ -115,24 +137,29 @@ struct Notebook: View {
                         }
                         Button("已归档") { space.notebook.filter = nil; space.notebook.archived = true }
                     } label: { Image(systemName: "line.3.horizontal.decrease").frame(width: 24) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 25).help("筛选与归档")
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 25)
+                    .accessibilityLabel("筛选与归档").help("筛选与归档")
                 }
                 Glyph("plus", ideas ? "新建灵感  ⌘N" : "新建任务  ⇧⌘N") { space.begin(ideas ? .draft : .todo) }
             }
             .padding(.leading, 18).padding(.trailing, 12).frame(height: 40)
             Divider()
             let sections = space.sections()
-            let pending = space.resultIDs == nil ? space.batches.filter { $0.result == nil } : []
-            let hasNotices = !pending.isEmpty || (space.resultIDs == nil && space.recentImport != nil)
-            if let ids = space.resultIDs {
+            let options = space.notebook
+            let matches = options.query.isEmpty ? [] : states.flatMap { sections[$0] ?? [] }
+            let selected = matches.isEmpty || matches.contains(where: { $0.id == options.selected })
+                ? options.selected : matches.first?.id
+            let pending = space.notebookResult == nil ? space.batches.filter { $0.result == nil } : []
+            let hasNotices = !pending.isEmpty || (space.notebookResult == nil && space.recentImport != nil)
+            if let result = space.notebookResult {
                 HStack {
-                    Text("本次导入 · \(ids.count) 条").fontWeight(.medium)
+                    Text(result.title).fontWeight(.medium)
                     Spacer()
-                    Button("返回\(space.project.page.rawValue)列表") { space.resultIDs = nil }
+                    Button("返回\(space.project.page.rawValue)列表") { space.clearFilters() }
                         .buttonStyle(.plain).foregroundStyle(Color.sea)
                 }.padding(.horizontal, 17).padding(.top, 14)
             } else {
-                search(showReset: !sections.isEmpty)
+                search(matches, showReset: !sections.isEmpty)
             }
             if sections.isEmpty && !hasNotices {
                 empty
@@ -145,17 +172,17 @@ struct Notebook: View {
                             ForEach(states, id: \.self) { state in
                                 if let list = sections[state] {
                                     section(state, count: list.count)
-                                    if !space.notebook.collapsed.contains(state) {
-                                        ForEach(list) { item in noteRow(item).id(item.id) }
+                                    if !options.hides(state) {
+                                        ForEach(list) { item in noteRow(item, selected: selected == item.id).id(item.id) }
                                     }
                                 }
                             }
                         }.padding(.horizontal, 15).padding(.bottom, 22)
                     }
-                    .onAppear {
-                        if !hasNotices, let selection = space.notebook.selected { reader.scrollTo(selection, anchor: .center) }
+                    .onChange(of: selected, initial: true) {
+                        if let selected, !hasNotices || !matches.isEmpty { reader.scrollTo(selected) }
                     }
-                }.id(space.resultIDs == nil ? space.page.rawValue : "本次导入")
+                }.id(space.notebookResult?.title ?? space.page.rawValue)
             }
             Divider()
             HStack(spacing: 7) {
@@ -178,25 +205,55 @@ struct Notebook: View {
         }
     }
 
-    @ViewBuilder private func search(showReset: Bool) -> some View {
+    private func open(_ item: Entry) {
+        if item.state == .group {
+            space.notebook.selected = item.id
+            space.groupPreview = item
+        } else {
+            space.edit(item, from: searching || !space.notebook.query.isEmpty ? .search : nil)
+        }
+    }
+
+    @ViewBuilder private func search(_ matches: [Entry], showReset: Bool) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(ideas ? "搜索灵感" : "搜索任务", text: $space.notebook.query).textFieldStyle(.plain).focused($searching)
                 .onSubmit {
-                    let matches = space.sections().values.flatMap { $0 }
-                    guard matches.count == 1, let item = matches.first else { return }
-                    if item.state == .group { space.groupPreview = item } else { space.edit(item) }
+                    let sections = space.sections()
+                    let rows = states.flatMap { sections[$0] ?? [] }
+                    let selection = space.notebook.selected
+                    guard !space.notebook.query.isEmpty || rows.count == 1,
+                          let item = rows.first(where: { $0.id == selection }) ?? rows.first else { return }
+                    open(item)
                 }
-            if !space.notebook.query.isEmpty {
-                Glyph("xmark.circle.fill", "清空搜索", size: 12) {
-                    space.notebook.query = ""
-                    searching = true
-                }.foregroundStyle(.secondary)
-            }
+                .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+                    guard space.workspace?.window?.composing != true,
+                          key.modifiers.isDisjoint(with: [.command, .option, .control, .shift]),
+                          !matches.isEmpty else { return .ignored }
+                    let selection = space.notebook.selected
+                    let index = matches.firstIndex(where: { $0.id == selection }) ?? 0
+                    let next = index + (key.key == .downArrow ? 1 : -1)
+                    if matches.indices.contains(next) { space.notebook.selected = matches[next].id }
+                    return .handled
+                }
+                .onExitCommand {
+                    guard space.workspace?.window?.composing != true else { return }
+                    if space.notebook.query.isEmpty { space.focusTerminal() }
+                    else { space.notebook.query = "" }
+                }
+            ClearSearch(text: $space.notebook.query, focused: $searching)
         }
         .font(.system(size: 12)).padding(.horizontal, 9).frame(height: 31)
         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
         .padding(.horizontal, 15).padding(.top, 12)
+        if !matches.isEmpty {
+            HStack {
+                Text("\(matches.count) 条结果")
+                Spacer()
+                if matches.count > 1 { Text("↑ ↓ 选择") }
+                Text("↩ 打开")
+            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 17).padding(.top, 9)
+        }
         if space.notebook.archived || space.notebook.filter != nil || space.notebook.priority != nil {
             HStack {
                 if space.notebook.archived { Text("已归档") }
@@ -237,7 +294,7 @@ struct Notebook: View {
     }
 
     @ViewBuilder private var empty: some View {
-        if space.notebook.filtered || space.resultIDs != nil {
+        if space.notebook.filtered || space.notebookResult != nil {
             let archived = space.notebook.archived && space.notebook.query.isEmpty && space.notebook.priority == nil
             EmptyState(symbol: archived ? "archivebox" : "magnifyingglass",
                        title: archived ? "暂无已归档记录" : "没有匹配的记录",
@@ -257,37 +314,45 @@ struct Notebook: View {
     }
 
     private func section(_ state: Entry.State, count: Int) -> some View {
+        let collapsible = space.notebookResult == nil && space.notebook.query.isEmpty
         let collapsed = space.notebook.collapsed.contains(state)
-        return Button {
-            if collapsed { space.notebook.collapsed.remove(state) } else { space.notebook.collapsed.insert(state) }
-        } label: {
-            HStack(spacing: 7) {
-                if space.resultIDs == nil {
-                    Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 10))
-                }
-                Text(state.isDraft ? "继续草稿" : state.rawValue)
-                Text("\(count)").foregroundStyle(.tertiary)
-                Spacer()
-            }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(space.resultIDs != nil).padding(.top, 19).padding(.bottom, 7)
+        let header = HStack(spacing: 7) {
+            if collapsible {
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 10))
+            }
+            Text(state.isDraft ? "继续草稿" : state.rawValue)
+            Text("\(count)").monospacedDigit()
+            Spacer()
+        }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+        return Group {
+            if collapsible {
+                Button {
+                    if collapsed { space.notebook.collapsed.remove(state) } else { space.notebook.collapsed.insert(state) }
+                } label: { header.contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityValue(collapsed ? "已折叠" : "已展开")
+            } else { header }
+        }.padding(.top, 16).padding(.bottom, 7)
     }
 
 
-    private func noteRow(_ item: Entry) -> some View {
-        HStack(alignment: .top, spacing: 9) {
+    private func noteRow(_ item: Entry, selected: Bool) -> some View {
+        HStack(alignment: .top, spacing: 6) {
             if item.state.isOpen || item.state == .done {
                 Button { space.move(item, to: item.state == .done ? .todo : .done) } label: {
                     Image(systemName: item.state == .done ? "checkmark.circle.fill" : item.state == .doing ? "circle.dotted" : "circle")
                         .font(.system(size: 16)).foregroundStyle(item.state == .todo ? Color.secondary : Color.sea)
+                        .frame(width: 22, height: 20).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(item.archived).help(item.state == .done ? "重新打开" : "完成")
+                    .accessibilityLabel((item.state == .done ? "重新打开，" : "完成，") + item.displayTitle)
             }
-            Button {
-                if item.state == .group { space.notebook.selected = item.id; space.groupPreview = item } else { space.edit(item) }
-            } label: {
+            Button { open(item) } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.displayTitle).font(.system(size: 13, weight: .medium)).lineLimit(2).strikethrough(item.state == .done)
                     EntryBadges(entry: item)
-                    if item.state == .group || item.state == .decomposed {
+                    if !space.notebook.query.isEmpty, let excerpt = item.excerpt(matching: [space.notebook.query]),
+                       excerpt != item.displayTitle {
+                        Text(excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    } else if item.state == .group || item.state == .decomposed {
                         Text(space.progress(for: item)).font(.caption).foregroundStyle(.secondary)
                     } else if let group = item.group, let parent = space.entries.first(where: { $0.id == group }) {
                         Text(parent.displayTitle).font(.caption).lineLimit(1).foregroundStyle(.secondary)
@@ -295,16 +360,16 @@ struct Notebook: View {
                         Text(item.body).font(.caption).lineLimit(2).foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(item.displayTitle)
+            }.buttonStyle(.plain).accessibilityLabel(item.displayTitle).accessibilityAddTraits(selected ? .isSelected : [])
             if item.state == .todo && !item.archived {
-                Button { space.move(item, to: .doing) } label: { Image(systemName: "play").font(.caption) }
-                    .buttonStyle(.plain).help("开始任务")
+                Glyph("play", "开始任务", size: 11) { space.move(item, to: .doing) }.padding(.vertical, -3)
             }
             Menu { actions(item) } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 20)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22, height: 20)
+                .accessibilityLabel("更多操作，" + item.displayTitle)
         }
         .padding(.vertical, 11).padding(.horizontal, 3)
-        .background(space.notebook.selected == item.id ? Color.sea.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(selected ? Color.sea.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .bottom) { Color.hairline.frame(height: 1) }
         .contextMenu { actions(item) }
         .draggable(item.id.uuidString)

@@ -94,7 +94,7 @@ extension Workspace {
         } else if gitFloating {
             showGitWindow(focus: true)
         } else {
-            git.previousFocus = window?.firstResponder as? NSView
+            git.previousFocus = SavedFocus(window)
             git.focusRequested = true
         }
     }
@@ -123,7 +123,7 @@ extension Space {
         project.gitVisible = !gitShowing()
         if project.gitVisible {
             git.enlarged = needsEditorHeight()
-            git.previousFocus = deck.window?.firstResponder as? NSView
+            git.previousFocus = SavedFocus(deck.window)
             git.focusRequested = true
             workspace?.showGitWindow(focus: true)
         } else {
@@ -134,10 +134,7 @@ extension Space {
                 workspace?.gitWindow?.hide()
                 workspace?.window?.makeKeyAndOrderFront(nil)
             }
-            if let previous = git.previousFocus, let window = deck.window, previous.window === window,
-               !previous.isHiddenOrHasHiddenAncestor {
-                window.makeFirstResponder(previous)
-            } else { focusTerminal() }
+            if git.previousFocus?.restore(in: deck.window) != true { focusTerminal() }
             git.previousFocus = nil
         }
     }

@@ -19,12 +19,7 @@ struct ProjectList: View {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("搜索项目", text: $workspace.projectFilter).textFieldStyle(.plain).focused($focused)
-                if !workspace.projectFilter.isEmpty {
-                    Glyph("xmark.circle.fill", "清空项目搜索", size: 12) {
-                        workspace.projectFilter = ""
-                        focused = true
-                    }.foregroundStyle(.secondary)
-                }
+                ClearSearch(text: $workspace.projectFilter, focused: $focused, label: "清空项目搜索")
             }.font(.system(size: 12)).padding(.horizontal, 9).frame(height: 31)
                 .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
                 .padding(.horizontal, 12).padding(.top, 12)

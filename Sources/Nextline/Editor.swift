@@ -6,6 +6,8 @@ import Markdown
     private(set) var entry: Entry
     var preview = false
     var linkingGit = false
+    enum Origin { case search, review(UUID) }
+    var origin: Origin?
     var saveError: String?
     var savedRevision: Int
     private var writeStarted = false
@@ -15,7 +17,7 @@ import Markdown
     var isIdea: Bool { entry.state.isIdea }
     var isNewTask: Bool { entry.state == .taskDraft }
     @ObservationIgnored weak var space: Space?
-    @ObservationIgnored weak var previousFocus: NSView?
+    let previousFocus: SavedFocus?
     @ObservationIgnored private var delay: Task<Void, Never>?
     @ObservationIgnored private var deadline: Task<Void, Never>?
 
@@ -23,7 +25,7 @@ import Markdown
         self.entry = entry
         savedRevision = entry.revision
         self.space = space
-        previousFocus = space.deck.window?.firstResponder as? NSView
+        previousFocus = SavedFocus(space.deck.window)
     }
 
     func binding<Value: Equatable>(_ key: WritableKeyPath<Entry, Value>) -> Binding<Value> {
@@ -135,28 +137,36 @@ extension Space {
         overviewOrigin = overview
     }
 
-    func edit(_ entry: Entry) {
+    func edit(_ entry: Entry, from origin: Editor.Origin? = nil) {
         guard entry.projectID == id, closeEditor(refocus: false), saveReview(close: true),
               let saved = entries.first(where: { $0.id == entry.id }),
               saved.state != .group, saved.state != .replaced else { return }
+        let editor = Editor(saved, space: self)
+        editor.origin = origin
+        self.editor = editor
+        if case .review = origin { return }
         if saved.state.isIdea != (page == .ideas) { switchPage(saved.state.isIdea ? .ideas : .tasks) }
         notebook.selected = saved.id
-        editor = Editor(saved, space: self)
     }
 
     @discardableResult
     func closeEditor(complete: Bool = false, refocus: Bool = true) -> Bool {
         guard let editor else { return true }
+        let creating = complete && editor.entry.state.isDraft && overviewOrigin == nil
         guard editor.flush(completing: complete) else { return false }
-        if editor.entry.hasContent { notebook.selected = editor.entry.id }
         expanded = false
         self.editor = nil
+        if case .review(let id) = editor.origin {
+            if refocus { reviewing = batches.first { $0.id == id && $0.result == nil } }
+            return true
+        }
+        if creating {
+            revealNew(editor.entry, title: editor.isIdea ? "已记录灵感" : "已添加任务")
+        } else if editor.entry.hasContent { notebook.selected = editor.entry.id }
         if !refocus { overviewOrigin = nil }
         else if !resumeOverview() {
-            if let previous = editor.previousFocus, let window = deck.window,
-               previous.window === window, !previous.isHiddenOrHasHiddenAncestor {
-                window.makeFirstResponder(previous)
-            } else { focusTerminal() }
+            if case .search = editor.origin, notebookResult == nil { workspace?.showInspector() }
+            else if editor.previousFocus?.restore(in: deck.window) != true { focusTerminal() }
         }
         return true
     }
@@ -203,24 +213,32 @@ extension Space {
     }
 
     func convertToTask(_ entry: Entry) {
-        guard entry.projectID == id, entry.state == .idea, !entry.archived, entries.contains(entry) else { return }
+        guard entry.projectID == id, !entry.archived, entry.hasContent,
+              entry.state == .idea || (entry.state == .draft && editor?.entry == entry) else { return }
         guard !batches.contains(where: { $0.snapshot.id == entry.id && $0.result == nil }) else {
             message = "请先处理待确认的拆解结果。"; return
         }
+        if let editor {
+            guard editor.entry == entry, editor.flush() else { return }
+        }
+        guard entries.contains(entry) else { return }
         var task = Entry(project: id, state: .todo, title: entry.displayTitle, body: entry.body)
         task.tags = entry.tags
         task.source = entry.id
         task.rank = nextRank
         task.created = entry.created
         var original = entry
+        if original.state == .draft { original.title = entry.displayTitle }
         original.state = .decomposed
+        original.updated = .now
         original.revision += 1
         do {
             try store.save([original, task])
+            closeEditor(refocus: false)
             accept(original)
             accept(task)
             switchPage(.tasks)
-            notebook.selected = task.id
+            revealNew(task, title: "已转为任务")
         } catch { message = error.localizedDescription }
     }
 
@@ -256,14 +274,18 @@ extension Space {
             message = "请先恢复或重新打开来源条目。"
             return
         }
-        if let importing, importing.id != source.id, !importText.trimmed.isEmpty {
-            message = "请先处理「\(importing.displayTitle)」中已粘贴的清单。"
+        if let other = importing?.source, other.id != source.id, !importText.trimmed.isEmpty {
+            message = "请先处理「\(other.displayTitle)」中已粘贴的清单。"
             return
+        }
+        let input = (editor?.entry ?? source, editor, expanded, overviewOrigin)
+        if let editor {
+            guard editor.entry.id == source.id, closeEditor(refocus: false) else { return }
         }
         if let pending = batches.first(where: { $0.snapshot.id == source.id && $0.result == nil }) {
             importing = nil
             reviewing = pending
-        } else { importing = source }
+        } else { importing = input }
     }
 
     @discardableResult
@@ -277,9 +299,16 @@ extension Space {
     }
 
     func cancelImport() {
-        guard importText.trimmed.isEmpty || confirm("放弃粘贴的清单？", "原始记录会保留。", action: "放弃") else { return }
+        guard let input = importing,
+              importText.trimmed.isEmpty || confirm("放弃粘贴的清单？", "原始记录会保留。", action: "放弃") else { return }
         importing = nil
         importText = ""
+        if let previous = input.editor, editor == nil, entries.contains(previous.entry) {
+            if previous.isIdea != (page == .ideas) { switchPage(previous.isIdea ? .ideas : .tasks) }
+            editor = previous
+            expanded = input.expanded
+            overviewOrigin = input.overview
+        }
     }
 
     func saveBatch(_ batch: ImportBatch) throws {
@@ -298,7 +327,7 @@ extension Space {
         let ids = try store.confirm(batch, source: source, startingAt: nextRank)
         entries = try store.entries(in: id)
         batches = try store.batches(in: id)
-        resultIDs = nil
+        notebookResult = nil
         recentImport = ids
         reviewing = nil
     }

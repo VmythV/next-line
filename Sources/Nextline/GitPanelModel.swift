@@ -49,7 +49,7 @@ import Observation
             show(repo, change, staged: staged)
         }
     }
-    @ObservationIgnored weak var previousFocus: NSView?
+    @ObservationIgnored var previousFocus: SavedFocus?
     var activeRepo: Repository? { repositories.first { $0.id == selectedID } ?? repositories.first }
     var selectedChange: Change? {
         guard let path = currentPath, let repo = activeRepo else { return nil }

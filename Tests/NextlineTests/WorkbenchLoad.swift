@@ -148,7 +148,7 @@ func exerciseWorkbench(_ model: Workspace, base: URL, window: WorkspaceWindow) a
         try #require(space.sections()[.todo]?.count == 20)
         let same = try model.store.confirm(batch, source: source, startingAt: 0)
         #expect(same == ids)
-        space.resultIDs = nil
+        space.clearFilters()
     }
     #expect(try model.store.entries(in: space.id).count == 1500 + 53 * 20)
     report("Import 20 + result layout", imports)

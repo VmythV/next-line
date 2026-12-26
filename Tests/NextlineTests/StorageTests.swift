@@ -175,6 +175,95 @@ private func execute(_ sql: String, at root: URL) throws {
     }
 }
 
+@Test @MainActor func convertFromCanvasKeepsLatestDraftAndSource() throws {
+    try withDatabase { store, project in
+        let space = try Space(project: project, store: store)
+        space.begin(.draft)
+        space.toggleCanvas()
+        let editor = try #require(space.editor)
+        space.convertToTask(editor.entry)
+        #expect(space.canvasOpen && space.entries.isEmpty)
+        editor.binding(\.body).wrappedValue = "  生成预览  \n保证内容完整"
+        editor.binding(\.tags).wrappedValue = ["预览"]
+        let draft = editor.entry
+        space.convertToTask(draft)
+        space.convertToTask(draft)
+        #expect(space.editor == nil && !space.expanded && space.page == .tasks)
+        let saved = try store.entries(in: project.id)
+        #expect(saved.count == 2)
+        let task = try #require(saved.first { $0.state == .todo })
+        let source = try #require(saved.first { $0.state == .decomposed })
+        #expect(task.title == "生成预览" && source.title == task.title)
+        #expect(task.tags == draft.tags && task.body == draft.body)
+        #expect(source.id == draft.id && source.body == draft.body && task.source == source.id)
+        #expect(space.notebook.selected == task.id)
+    }
+}
+
+@Test @MainActor func duplicateReviewReturnsToSavedCandidates() throws {
+    try withDatabase { store, project in
+        let source = Entry(project: project.id, state: .idea, title: "导出")
+        let task = Entry(project: project.id, state: .todo, title: "检查文件名")
+        try store.save([source, task])
+        let space = try Space(project: project, store: store)
+        let batch = ImportBatch(snapshot: source, items: [Candidate(title: task.title)], existing: space.entries)
+        try space.saveBatch(batch)
+        space.switchPage(.ideas)
+        space.notebook.query = "导出"
+        space.edit(source)
+        space.convertToTask(source)
+        #expect(space.editor?.entry == source && space.entries.count == 2)
+        try #require(space.closeEditor())
+        let original = space.notebook
+        space.openImport(source)
+        space.reviewing?.items[0].body = "待核对的内容"
+        space.edit(task, from: .review(batch.id))
+        #expect(space.reviewing == nil)
+        let editor = try #require(space.editor)
+        editor.binding(\.title).wrappedValue = ""
+        #expect(!space.closeEditor())
+        #expect(space.reviewing == nil && space.editor === editor)
+        editor.binding(\.title).wrappedValue = "检查导出的文件名"
+        try #require(space.closeEditor())
+        #expect(space.reviewing?.id == batch.id)
+        #expect(space.reviewing?.items.first?.body == "待核对的内容")
+        #expect(space.page == .ideas && space.notebook == original)
+        #expect(try store.entries(in: project.id).contains(editor.entry))
+    }
+}
+
+@Test @MainActor func notebookRevealsNewEntriesWithoutOverwritingFilters() throws {
+    try withDatabase { store, project in
+        let old = Entry(project: project.id, state: .done, title: "旧任务")
+        let idea = Entry(project: project.id, state: .idea, title: "准备导出")
+        try store.save([old, idea])
+        let space = try Space(project: project, store: store)
+        space.switchPage(.tasks)
+        space.notebook = NotebookState(query: "旧", filter: .done, collapsed: [.todo], selected: old.id)
+        let original = space.notebook
+        space.switchPage(.ideas)
+        space.convertToTask(idea)
+        #expect(space.page == .tasks)
+        #expect(space.sections()[.todo]?.first?.source == idea.id)
+        space.clearFilters()
+        #expect(space.notebook == original)
+        space.begin(.todo)
+        space.editor?.binding(\.title).wrappedValue = "手动添加"
+        try #require(space.closeEditor(complete: true))
+        #expect(space.sections()[.todo]?.map(\.title) == ["手动添加"])
+        space.clearFilters()
+        #expect(space.notebook == original)
+        space.switchPage(.ideas)
+        space.notebook.collapsed = [.idea]
+        space.begin(.draft)
+        space.editor?.binding(\.body).wrappedValue = "继续写灵感"
+        try #require(space.closeEditor(complete: true))
+        #expect(space.page == .ideas && !space.notebook.collapsed.contains(.idea))
+        space.clearFilters()
+        #expect(space.notebook.collapsed == [.idea])
+    }
+}
+
 @Test @MainActor func notebookKeepsPhraseMatchingWhileGlobalSearchCombinesTerms() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

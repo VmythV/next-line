@@ -4,11 +4,14 @@ import Testing
 
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["NEXTLINE_UI_TESTS"] == "1"))
 @MainActor struct WindowTests {
-    @Test func overviewInteractions() async throws { try await runWindow(overview: true) }
-    @Test func windowAndSessions() async throws { try await runWindow(overview: false) }
+    @Test func overviewInteractions() async throws { try await runWindow(.overview) }
+    @Test func notebookInteractions() async throws { try await runWindow(.notebook) }
+    @Test func windowAndSessions() async throws { try await runWindow(.workbench) }
 }
 
-@MainActor private func runWindow(overview: Bool) async throws {
+private enum WindowScenario { case overview, notebook, workbench }
+
+@MainActor private func runWindow(_ scenario: WindowScenario) async throws {
     _ = NSApplication.shared
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("Nextline-\(UUID().uuidString)")
     let home = base.appendingPathComponent("测试 项目")
@@ -16,6 +19,9 @@ import Testing
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
     let original = ProcessInfo.processInfo.environment
+    if let folder = original["NEXTLINE_CAPTURES"] {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    }
     let savedAppearance = UserDefaults.standard.string(forKey: "appearance")
     let savedRenderer = UserDefaults.standard.object(forKey: "useMetal")
     let savedFloating = UserDefaults.standard.object(forKey: "gitFloating")
@@ -92,8 +98,12 @@ import Testing
     model.theme = .dark
     first.activate()
     try await Task.sleep(for: .milliseconds(650))
-    if overview {
+    if scenario == .overview {
         try await exerciseOverview(model, window: window, project: other, capture: capture)
+        return
+    }
+    if scenario == .notebook {
+        try await exerciseNotebook(model, window: window, capture: capture)
         return
     }
     try capture("home")
@@ -113,8 +123,18 @@ import Testing
     try await waitForCondition { first.terminalFocused && pane.bounds.width > widthWithSidebars + 100 }
     model.showProjects()
     try await waitForCondition { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
-    (window.firstResponder as? NSTextView)?.insertText("查项目", replacementRange: NSRange(location: 0, length: 0))
+    let projectField = try #require(window.firstResponder as? NSTextView)
+    let projectFrame = try searchBounds(projectField)
+    projectField.insertText("查项目", replacementRange: NSRange(location: 0, length: 0))
     try await waitForCondition { model.projectFilter == "查项目" }
+    #expect(try searchBounds(projectField) == projectFrame)
+    let projectRange = NSRange(location: 1, length: 2)
+    projectField.setSelectedRange(projectRange)
+    model.newRecord(.todo)
+    try await waitForCondition { (window.firstResponder as? NSTextView)?.string == "" }
+    try #require(first.closeEditor())
+    try await waitForCondition { (window.firstResponder as? NSTextView)?.string == "查项目" }
+    #expect((window.firstResponder as? NSTextView)?.selectedRange() == projectRange)
     model.projectFilter = ""
     first.focusTerminal()
     try await waitForCondition { window.firstResponder === pane.terminal }
@@ -322,7 +342,7 @@ import Testing
         timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "I",
         charactersIgnoringModifiers: "I", isARepeat: false, keyCode: 34))
     try #require(window.performKeyEquivalent(with: importShortcut))
-    try await waitForCondition { first.importing?.id == source.id && (window.firstResponder as? NSTextView)?.string == "" }
+    try await waitForCondition { first.importing?.source.id == source.id && (window.firstResponder as? NSTextView)?.string == "" }
     let raw = try #require(window.firstResponder as? NSTextView)
     raw.insertText("- [ ] 选择目录\n- [ ] 保存\n- [x] 跳过", replacementRange: NSRange(location: 0, length: 0))
     try await Task.sleep(for: .milliseconds(250))
@@ -355,7 +375,35 @@ import Testing
     model.toggleGitShortcut()
     try await waitForCondition { first.git.focused && first.gitCoversTerminal && !first.git.focusRequested }
     model.toggleGitShortcut()
-    try await waitForCondition { !first.gitShowing() && !first.gitCoversTerminal }
+    try await waitForCondition { !first.gitShowing() && !first.gitCoversTerminal && !first.git.focused }
+    // A pending inspector request must not steal focus from the enlarged Git panel.
+    model.showInspector()
+    model.toggleGitShortcut()
+    try await waitForCondition { first.git.focused && first.gitCoversTerminal }
+    model.toggleGitShortcut()
+    try await waitForCondition { !first.git.focused && !first.gitShowing() }
+    try await click(window, 598, 204)
+    let candidate = try #require(window.firstResponder as? NSTextView)
+    try #require(candidate.string == "选择目录")
+    let titleRange = NSRange(location: 1, length: 2)
+    candidate.setSelectedRange(titleRange)
+    model.toggleGitShortcut()
+    try await waitForCondition { first.git.focused && first.gitCoversTerminal }
+    model.toggleGitShortcut()
+    try await waitForCondition { !first.git.focused && (window.firstResponder as? NSTextView)?.string == "选择目录" }
+    let restored = try #require(window.firstResponder as? NSTextView)
+    try #require(restored.selectedRange() == titleRange)
+    restored.insertText("定目", replacementRange: restored.selectedRange())
+    try await waitForCondition { first.reviewing?.items.first?.title == "选定目录" }
+    // Close while the newly mounted tool is still waiting to take focus.
+    model.toggleGitShortcut()
+    window.contentView?.layoutSubtreeIfNeeded()
+    first.toggleGit()
+    await Task.yield()
+    #expect(!first.gitShowing() && !first.git.focusRequested && !first.git.focused)
+    #expect((window.firstResponder as? NSTextView)?.string == "选定目录")
+    let terminal = try #require(first.currentPane?.terminal)
+    #expect(!String(decoding: terminal.getBufferAsData(), as: UTF8.self).contains("定目"))
     window.setFrame(regularFrame, display: true)
     #expect(window.attachedSheet == nil)
     model.add(other)
@@ -407,7 +455,7 @@ import Testing
     #expect(!taskPrompt.contains("fakePassword") && !taskPrompt.contains("secret") && !taskPrompt.contains(home.path))
     #expect(try store.entries(in: first.id).first { $0.id == task.id }?.body == taskEditor.entry.body)
     #expect(first.closeEditor())
-    first.resultIDs = nil
+    first.clearFilters()
     let elsewhere = try #require(model.spaces.first { $0 !== first && !$0.project.archived })
     model.select(elsewhere)
     model.newRecord(.draft)

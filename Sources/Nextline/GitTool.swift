@@ -165,8 +165,11 @@ struct GitTool: View {
         .onDisappear {
             if !space.project.gitVisible || space.workspace?.gitFloating == floating { git.setVisible(false) }
         }
-        .onChange(of: git.focusRequested, initial: true) {
-            guard git.focusRequested, space.workspace?.gitFloating == floating else { return }
+        .task(id: git.focusRequested) {
+            guard git.focusRequested else { return }
+            // Let SwiftUI mount the focus target before consuming a shortcut.
+            await Task.yield()
+            guard !Task.isCancelled, git.focusRequested, space.workspace?.gitFloating == floating else { return }
             git.focusRequested = false
             focused = true
         }

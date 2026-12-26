@@ -176,6 +176,20 @@ struct Entry: Codable, Identifiable, Equatable, Sendable {
     var searchable: String { ([title, body, tagLine] + acceptance.map(\.text)).joined(separator: "\n") }
     var canSplit: Bool { !archived && (state.isOpen || state == .idea || state == .decomposed) }
 
+    func excerpt(matching terms: [String]) -> String? {
+        for value in [body] + acceptance.map(\.text) where !value.isEmpty {
+            if terms.isEmpty { return String(value.prefix(140)) }
+            for term in terms {
+                if let found = value.range(of: term, options: [.caseInsensitive, .diacriticInsensitive], locale: .current) {
+                    let before = value[..<found.lowerBound].suffix(18)
+                    return (before.startIndex == value.startIndex ? "" : "…") +
+                        String(value[before.startIndex...].prefix(140)).replacingOccurrences(of: "\n", with: " ")
+                }
+            }
+        }
+        return nil
+    }
+
     mutating func move(to next: State, at now: Date = .now) {
         if next == .doing {
             started = now

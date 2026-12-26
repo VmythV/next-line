@@ -20,14 +20,15 @@ func exerciseOverview(_ model: Workspace, window: WorkspaceWindow, project: URL,
     try capture("ui-empty")
     try checkCenteredActions(in: sheet)
     let field = try #require(sheet.firstResponder as? NSTextView)
-    let searchFrame = field.convert(field.bounds, to: nil)
+    let searchFrame = try searchBounds(field)
     field.insertText("找不到", replacementRange: NSRange(location: 0, length: 0))
     try await Task.sleep(for: .milliseconds(350))
-    #expect(field.convert(field.bounds, to: nil).midY == searchFrame.midY)
+    #expect(try searchBounds(field) == searchFrame)
     try capture("ui-none")
     try await click(sheet, 590, 76)
     try capture("ui-cleared")
     #expect(field.string.isEmpty)
+    #expect(try searchBounds(field) == searchFrame)
     try await click(sheet, 315, 356)
     try await waitForCondition { window.attachedSheet == nil && first.editor != nil }
     let editor = try #require(first.editor)
@@ -41,7 +42,7 @@ func exerciseOverview(_ model: Workspace, window: WorkspaceWindow, project: URL,
     try await click(window, 1245, 70)
     let today = try await overviewSheet(window)
     let after = try #require(today.firstResponder as? NSTextView)
-    #expect(after.convert(after.bounds, to: nil).midY == searchFrame.midY)
+    #expect(try searchBounds(after) == searchFrame)
     try capture("ui-results")
     try await click(today, 39, 179)
     try capture("ui-done")
@@ -180,6 +181,16 @@ func exerciseOverview(_ model: Workspace, window: WorkspaceWindow, project: URL,
 }
 
 @MainActor
+func searchBounds(_ editor: NSTextView) throws -> NSRect {
+    let control = try #require(editor.delegate as? NSTextField)
+    control.window?.contentView?.layoutSubtreeIfNeeded()
+    #expect(control.currentEditor() === editor)
+    let frame = control.convert(control.bounds, to: nil)
+    #expect(editor.convert(editor.bounds, to: nil).midY == frame.midY)
+    return frame
+}
+
+@MainActor
 private func checkCenteredActions(in sheet: NSWindow) throws {
     let view = try #require(sheet.contentView)
     let pixels = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
@@ -208,7 +219,7 @@ private func overviewSheet(_ window: NSWindow) async throws -> NSWindow {
 }
 
 @MainActor
-private func click(_ window: NSWindow, _ x: CGFloat, _ y: CGFloat) async throws {
+func click(_ window: NSWindow, _ x: CGFloat, _ y: CGFloat) async throws {
     let point = NSPoint(x: x, y: window.frame.height - y)
     func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
         try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],

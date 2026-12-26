@@ -1,6 +1,35 @@
 import AppKit
 import Observation
 
+@MainActor
+struct SavedFocus {
+    private weak var view: NSView?
+    private let selection: NSRange?
+
+    init?(_ window: NSWindow?) {
+        guard let responder = window?.firstResponder as? NSView else { return nil }
+        // AppKit reuses one field editor across the window. Remember its owning control.
+        if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSTextField {
+            view = field
+            selection = editor.selectedRange()
+        } else {
+            view = responder
+            selection = nil
+        }
+    }
+
+    func restore(in window: NSWindow?) -> Bool {
+        guard let window, let view else { return false }
+        if selection != nil { window.contentView?.layoutSubtreeIfNeeded() }
+        guard view.window === window, !view.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(view) else { return false }
+        if let selection, let editor = (view as? NSTextField)?.currentEditor() as? NSTextView,
+           NSMaxRange(selection) <= (editor.string as NSString).length {
+            editor.setSelectedRange(selection)
+        }
+        return true
+    }
+}
+
 extension ProcessInfo {
     var shouldConservePower: Bool {
         let state = thermalState
@@ -230,6 +259,7 @@ enum AppTheme: String {
         inspectorHidden = false
         selected.git.enlarged = false
         selected.editor?.preview = false
+        if !selected.editingInspector { selected.notebookResult = nil }
         // A newly revealed sidebar must mount before it can observe a focus request.
         window?.contentView?.layoutSubtreeIfNeeded()
         selected.focusInspector += 1
@@ -317,7 +347,7 @@ enum AppTheme: String {
     var ended = Set<UUID>()
     var newOutput = Set<UUID>()
     var git = GitPanelModel()
-    var importing: Entry?
+    var importing: (source: Entry, editor: Editor?, expanded: Bool, overview: OverviewQuery?)?
     var importText = ""
     var importShortcut = 0
     var reviewing: ImportBatch? {
@@ -332,7 +362,7 @@ enum AppTheme: String {
         }
     }
     var recentImport: [UUID]?
-    var resultIDs: Set<UUID>?
+    var notebookResult: (ids: Set<UUID>, page: Project.Page, title: String)?
     @ObservationIgnored var panes: [UUID: ShellPane] = [:] {
         didSet { workspace?.rebalanceScrollback() }
     }

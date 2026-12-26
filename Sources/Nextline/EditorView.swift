@@ -15,11 +15,16 @@ struct EditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
-                Glyph("chevron.left", space.canvasOpen ? "收起画布  Esc" : "返回\(space.overviewOrigin?.mode.rawValue ?? "")  Esc") {
-                    if space.canvasOpen { space.toggleCanvas() } else { space.closeEditor() }
+                if case .review = editor.origin {
+                    Button("返回确认任务", systemImage: "chevron.left") { space.closeEditor() }
+                        .buttonStyle(.plain).help("返回确认任务  Esc")
+                } else {
+                    Glyph("chevron.left", space.canvasOpen ? "收起画布  Esc" : "返回\(space.overviewOrigin?.mode.rawValue ?? "")  Esc") {
+                        if space.canvasOpen { space.toggleCanvas() } else { space.closeEditor() }
+                    }
+                    Text(space.project.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        .truncationMode(.middle).help(space.project.name)
                 }
-                Text(space.project.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                    .truncationMode(.middle).help(space.project.name)
                 Spacer(minLength: 2)
                 if editor.isIdea {
                     Button { space.toggleCanvas() } label: {
@@ -80,8 +85,8 @@ struct EditorView: View {
             .frame(maxWidth: space.canvasOpen ? 940 : .infinity, maxHeight: .infinity)
             Divider()
             HStack(spacing: 10) {
-                Text("\(entry.body.count) 字").foregroundStyle(.secondary).font(.caption)
-                Spacer()
+                Text("\(entry.body.count) 字").foregroundStyle(.secondary).font(.caption).lineLimit(1)
+                Spacer(minLength: 0)
                 if entry.state == .decomposed {
                     Button("关联任务") { showRelated = true }
                         .sheet(isPresented: $showRelated) { RelatedTasks(space: space, item: entry) }
@@ -107,13 +112,19 @@ struct EditorView: View {
                             }.frame(width: 360, height: 320)
                         }
                 }
+                if !entry.archived && (entry.state == .draft || entry.state == .idea) {
+                    Button("转为任务") { space.convertToTask(entry) }
+                        .disabled(!entry.hasContent).help("保留原灵感，并将当前内容加入待办")
+                }
                 if entry.canSplit {
-                    Button("复制拆解提示词") { space.copyPrompt(entry) }
-                    Button("导入清单", action: openImport).help("导入清单  ⇧⌘I")
-                        .onChange(of: space.importShortcut) { openImport() }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { splitActions }.fixedSize()
+                        Menu("拆解") { splitActions }.fixedSize()
+                    }
                 }
             }
             .controlSize(.small).padding(.horizontal, 16).frame(height: 44)
+            .onChange(of: space.importShortcut) { if entry.canSplit { space.openImport(entry) } }
         }
         .onAppear { if editor.isNewTask { focusTitle = true } }
         .sheet(isPresented: $editor.linkingGit, onDismiss: {
@@ -124,8 +135,9 @@ struct EditorView: View {
         }) { TaskGitLinks(space: space, editor: editor, destination: $history) }
     }
 
-    private func openImport() {
-        if space.closeEditor(refocus: false) { space.openImport(entry) }
+    @ViewBuilder private var splitActions: some View {
+        Button("复制拆解提示词") { space.copyPrompt(entry) }
+        Button("导入清单") { space.openImport(entry) }.help("导入清单  ⇧⌘I")
     }
 
     private var acceptance: some View {

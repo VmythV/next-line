@@ -19,18 +19,7 @@ struct OverviewQuery: Equatable, Identifiable {
     var selection: UUID?
 
     func excerpt(_ entry: Entry) -> String? {
-        let terms = text.split(whereSeparator: \.isWhitespace)
-        for value in [entry.body] + entry.acceptance.map(\.text) where !value.isEmpty {
-            if terms.isEmpty { return String(value.prefix(140)) }
-            for term in terms {
-                if let found = value.range(of: String(term), options: [.caseInsensitive, .diacriticInsensitive], locale: .current) {
-                    let before = value[..<found.lowerBound].suffix(18)
-                    return (before.startIndex == value.startIndex ? "" : "…") +
-                        String(value[before.startIndex...].prefix(140)).replacingOccurrences(of: "\n", with: " ")
-                }
-            }
-        }
-        return nil
+        entry.excerpt(matching: text.split(whereSeparator: \.isWhitespace).map(String.init))
     }
 
     @concurrent func results(_ records: [Entry], archived: Set<UUID>) async throws -> [Entry] {
@@ -205,13 +194,9 @@ struct Overview: View {
                         if matches.indices.contains(next) { selection = matches[next].id }
                         return .handled
                     }
-                if !query.text.isEmpty {
-                    Glyph("xmark.circle.fill", "清空搜索") {
-                        query.text = ""
-                        focused = true
-                    }.foregroundStyle(.secondary)
-                }
+                ClearSearch(text: $query.text, focused: $focused)
             }
+            .font(.system(size: 12))
             .padding(.leading, 11).padding(.trailing, 6).frame(height: 36)
             .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
             HStack {

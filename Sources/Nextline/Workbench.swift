@@ -52,6 +52,23 @@ struct Glyph: View {
     }
 }
 
+struct ClearSearch: View {
+    @Binding var text: String
+    @FocusState.Binding var focused: Bool
+    var label = "清空搜索"
+
+    var body: some View {
+        // Keep the field's frame stable when the clear button appears.
+        Glyph("xmark.circle.fill", label, size: 12) {
+            text = ""
+            focused = true
+        }
+        .foregroundStyle(.secondary)
+        .opacity(text.isEmpty ? 0 : 1)
+        .disabled(text.isEmpty).accessibilityHidden(text.isEmpty)
+    }
+}
+
 struct EmptyState<Actions: View>: View {
     let symbol: String
     let title: String
@@ -128,6 +145,7 @@ struct Workbench: View {
             let w = geometry.size.width
             let showLeft = !workspace.focusMode && !workspace.sidebarHidden && (w >= 1040 || workspace.inspectorHidden)
             let showRight = !workspace.focusMode && !workspace.inspectorHidden
+            let covered = space.gitCoversTerminal && !workspace.focusMode
             let inspectorWidth = min(right, max(278, w - (showLeft ? left : 0) - 420))
             let maxDockHeight = max(185, geometry.size.height - (space.editingInspector ? 480 : 300))
             VStack(spacing: 0) {
@@ -159,9 +177,9 @@ struct Workbench: View {
                                     .id(editor.entry.id)
                             }
                         }
-                        .frame(minHeight: 0, maxHeight: space.gitCoversTerminal && !workspace.focusMode ? 0 : .infinity,
-                               alignment: .top)
+                        .frame(minHeight: 0, maxHeight: covered ? 0 : .infinity, alignment: .top)
                         .clipped()
+                        .disabled(covered).accessibilityHidden(covered)
                         if !workspace.focusMode {
                             if space.gitShowing(geometry.size.height) && !workspace.gitFloating {
                                 if !space.git.enlarged {
